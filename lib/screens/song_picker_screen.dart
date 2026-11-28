@@ -1,3 +1,5 @@
+import 'package:hive/hive.dart';
+import '../models/track.dart';
 // song_picker_screen.dart
 
 import 'dart:io';
@@ -32,6 +34,7 @@ class _SongPickerScreenState extends State<SongPickerScreen> {
               .where((file) => file is File && file.path.endsWith('.mp3'))
               .cast<File>()
               .toList();
+      if (!mounted) return;
       setState(() {
         _songs = files;
       });
@@ -54,6 +57,10 @@ class _SongPickerScreenState extends State<SongPickerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final titles = {
+      for (final track in Hive.box<Track>('tracks').values)
+        track.mp3Path: track.title,
+    };
     return Scaffold(
       appBar: AppBar(
         title: const Text('Select Songs'),
@@ -71,7 +78,8 @@ class _SongPickerScreenState extends State<SongPickerScreen> {
                 itemCount: _songs.length,
                 itemBuilder: (context, index) {
                   final file = _songs[index];
-                  final fileName = file.path.split('/').last;
+                  final fileName =
+                      titles[file.path] ?? file.uri.pathSegments.last;
                   final selected = _selectedPaths.contains(file.path);
 
                   return ListTile(

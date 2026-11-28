@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -31,6 +32,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     with SingleTickerProviderStateMixin {
   final AudioPlayer _audioPlayer = AudioPlayerManager().audioPlayer;
   late Stream<PositionData> _positionDataStream;
+  final BehaviorSubject<PositionData> _positionData = BehaviorSubject();
+  StreamSubscription<PositionData>? _positionSub;
+  StreamSubscription<PlaybackEvent>? _playbackSub;
+  StreamSubscription<MediaItem?>? _mediaSub;
   bool _isInitialized = false;
   bool _hasError = false;
   late AnimationController _animationController;
@@ -38,8 +43,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   late Animation<double> _scaleAnimation;
 
   // Create a distinct stream for MediaItem changes
-  Stream<MediaItem?> get _mediaItemStream => _audioPlayer.sequenceStateStream
-      .map((state) => state?.currentSource?.tag as MediaItem?)
+  late final Stream<MediaItem?> _mediaItemStream = _audioPlayer
+      .sequenceStateStream
+      .map((state) => state.currentSource?.tag as MediaItem?)
       .distinct(
         (prev, next) => prev?.id == next?.id && prev?.artUri == next?.artUri,
       ); // Only emit when ID or artUri changes
@@ -48,7 +54,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   void initState() {
     super.initState();
     _initializePlayer();
-    _setupListeners();
 
     _animationController = AnimationController(
       vsync: this,
@@ -69,16 +74,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       ),
     );
 
-    // Trigger animation only when data is ready and MediaItem is available
-    _mediaItemStream.firstWhere((item) => item != null).then((_) {
-      if (mounted) _animationController.forward();
-    });
+    _setupListeners();
   }
 
   Future<void> _initializePlayer() async {
     try {
       // Combine streams for seek bar
-      _positionDataStream =
+      _positionDataStream = _positionData.stream;
+      _positionSub =
           Rx.combineLatest3<Duration, Duration, Duration?, PositionData>(
             _audioPlayer.positionStream,
             _audioPlayer.bufferedPositionStream,
@@ -88,7 +91,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               bufferedPosition,
               duration ?? Duration.zero,
             ),
-          ).distinct().asBroadcastStream(); // Make it broadcast and distinct
+          ).listen(_positionData.add, onError: _positionData.addError);
 
       if (mounted) {
         setState(() {
@@ -105,7 +108,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   void _setupListeners() {
-    _audioPlayer.playbackEventStream.listen(
+    _playbackSub = _audioPlayer.playbackEventStream.listen(
       (event) {},
       onError: (Object e, StackTrace st) {
         if (mounted) {
@@ -117,7 +120,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     );
 
     // Listen for distinct MediaItem changes to reset animation if needed
-    _mediaItemStream.listen((item) {
+    _mediaSub = _mediaItemStream.listen((item) {
       if (item != null && mounted) {
         _animationController.reset();
         _animationController.forward();
@@ -127,6 +130,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
   @override
   void dispose() {
+    _playbackSub?.cancel();
+    _mediaSub?.cancel();
+    _positionSub?.cancel();
+    _positionData.close();
     _animationController.dispose();
     super.dispose();
   }
@@ -134,7 +141,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    
+
     // Get panel state from provider
     final isPanelOpen = PanelStateProvider.of(context)?.isPanelOpen ?? false;
 
@@ -180,18 +187,38 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    _buildHeader(isDark, isPanelOpen), // Pass isPanelOpen to header
+                    _buildHeader(
+                      isDark,
+                      isPanelOpen,
+                    ), // Pass isPanelOpen to header
                     Expanded(
-                      child: SingleChildScrollView(
-                        physics: const BouncingScrollPhysics(),
-                        child: Column(
-                          children: [
-                            const SizedBox(height: 16),
-                            // Pass mediaItem to build song info
-                            _buildSongInfo(mediaItem, isDark),
-                            const SizedBox(height: 24),
-                          ],
-                        ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final textScaler = MediaQuery.textScalerOf(context);
+                          // Reserve two title lines, one artist line and spacing.
+                          // Short screens can still scroll without hiding controls.
+                          final metadataHeight =
+                              textScaler.scale(22) * 3 +
+                              textScaler.scale(16) * 1.5 +
+                              72;
+                          final artworkHeight = (constraints.maxHeight -
+                                  metadataHeight)
+                              .clamp(64.0, 280.0);
+                          return SingleChildScrollView(
+                            physics: const BouncingScrollPhysics(),
+                            child: Column(
+                              children: [
+                                const SizedBox(height: 16),
+                                _buildSongInfo(
+                                  mediaItem,
+                                  isDark,
+                                  artworkHeight,
+                                ),
+                                const SizedBox(height: 24),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ),
                     // Controls and Seekbar listen to their own streams
@@ -297,9 +324,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 itemBuilder: (context, index) {
                   final file = currentPlaylistFiles[index];
                   final fileName = file.path.split('/').last;
-                  final songName = fileName
-                      .replaceAll(RegExp(r'\.\w+$'), '')
-                      .replaceAll('_', ' ');
+                  final source = _audioPlayer.sequence[index];
+                  final songName =
+                      (source.tag as MediaItem?)?.title ??
+                      fileName
+                          .replaceAll(RegExp(r'\.\w+$'), '')
+                          .replaceAll('_', ' ');
 
                   final isPlaying = index == currentIndex;
 
@@ -373,7 +403,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   // This widget now only rebuilds when mediaItem changes
-  Widget _buildSongInfo(MediaItem mediaItem, bool isDark) {
+  Widget _buildSongInfo(
+    MediaItem mediaItem,
+    bool isDark,
+    double maxArtworkHeight,
+  ) {
     bool isLocalArt = mediaItem.artUri?.scheme == 'file';
     File? localArtFile;
     if (isLocalArt && mediaItem.artUri != null) {
@@ -386,7 +420,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     }
 
     final screenWidth = MediaQuery.of(context).size.width;
-    final artSize = screenWidth * 0.7 > 280 ? 280.0 : screenWidth * 0.7;
+    final artSize = (screenWidth * 0.7).clamp(0.0, maxArtworkHeight);
 
     return FadeTransition(
       opacity: _fadeAnimation,
@@ -503,14 +537,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           size: 36,
           color:
               _audioPlayer.hasPrevious
-                  ? isDark ? Colors.white : Colors.black87
-                  : isDark ? Colors.white30 : Colors.black26,
+                  ? isDark
+                      ? Colors.white
+                      : Colors.black87
+                  : isDark
+                  ? Colors.white30
+                  : Colors.black26,
           onPressed:
               _audioPlayer.hasPrevious
                   ? () {
-                      _audioPlayer.seekToPrevious();
-                      HapticFeedback.mediumImpact();
-                    }
+                    _audioPlayer.seekToPrevious();
+                    HapticFeedback.mediumImpact();
+                  }
                   : null,
         ),
         const SizedBox(width: 16),
@@ -543,13 +581,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                   isBuffering
                       ? null
                       : () {
-                          if (playing) {
-                            _audioPlayer.pause();
-                          } else {
-                            _audioPlayer.play();
-                          }
-                          HapticFeedback.mediumImpact();
-                        },
+                        if (playing) {
+                          _audioPlayer.pause();
+                        } else {
+                          _audioPlayer.play();
+                        }
+                        HapticFeedback.mediumImpact();
+                      },
               customBorder: const CircleBorder(),
               child: Center(
                 child:
@@ -581,14 +619,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           size: 36,
           color:
               _audioPlayer.hasNext
-                  ? isDark ? Colors.white : Colors.black87
-                  : isDark ? Colors.white30 : Colors.black26,
+                  ? isDark
+                      ? Colors.white
+                      : Colors.black87
+                  : isDark
+                  ? Colors.white30
+                  : Colors.black26,
           onPressed:
               _audioPlayer.hasNext
                   ? () {
-                      _audioPlayer.seekToNext();
-                      HapticFeedback.mediumImpact();
-                    }
+                    _audioPlayer.seekToNext();
+                    HapticFeedback.mediumImpact();
+                  }
                   : null,
         ),
       ],
@@ -617,14 +659,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           size: 36,
           color:
               _audioPlayer.hasPrevious
-                  ? isDark ? Colors.white : Colors.black87
-                  : isDark ? Colors.white30 : Colors.black26,
+                  ? isDark
+                      ? Colors.white
+                      : Colors.black87
+                  : isDark
+                  ? Colors.white30
+                  : Colors.black26,
           onPressed:
               _audioPlayer.hasPrevious
                   ? () {
-                      _audioPlayer.seekToPrevious();
-                      HapticFeedback.mediumImpact();
-                    }
+                    _audioPlayer.seekToPrevious();
+                    HapticFeedback.mediumImpact();
+                  }
                   : null,
         ),
         Container(
@@ -656,13 +702,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                   isBuffering
                       ? null
                       : () {
-                          if (playing) {
-                            _audioPlayer.pause();
-                          } else {
-                            _audioPlayer.play();
-                          }
-                          HapticFeedback.mediumImpact();
-                        },
+                        if (playing) {
+                          _audioPlayer.pause();
+                        } else {
+                          _audioPlayer.play();
+                        }
+                        HapticFeedback.mediumImpact();
+                      },
               customBorder: const CircleBorder(),
               child: Center(
                 child:
@@ -693,14 +739,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           size: 36,
           color:
               _audioPlayer.hasNext
-                  ? isDark ? Colors.white : Colors.black87
-                  : isDark ? Colors.white30 : Colors.black26,
+                  ? isDark
+                      ? Colors.white
+                      : Colors.black87
+                  : isDark
+                  ? Colors.white30
+                  : Colors.black26,
           onPressed:
               _audioPlayer.hasNext
                   ? () {
-                      _audioPlayer.seekToNext();
-                      HapticFeedback.mediumImpact();
-                    }
+                    _audioPlayer.seekToNext();
+                    HapticFeedback.mediumImpact();
+                  }
                   : null,
         ),
         _buildControlButton(
@@ -738,26 +788,20 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     return StreamBuilder<PositionData>(
       stream: _positionDataStream,
       builder: (context, snapshot) {
-        final positionData = snapshot.data ??
-            PositionData(
-              Duration.zero,
-              Duration.zero,
-              Duration.zero,
-            );
+        final positionData =
+            snapshot.data ??
+            PositionData(Duration.zero, Duration.zero, Duration.zero);
 
         return Column(
           children: [
             SliderTheme(
               data: SliderThemeData(
                 trackHeight: 4,
-                thumbShape: const RoundSliderThumbShape(
-                  enabledThumbRadius: 6,
-                ),
-                overlayShape: const RoundSliderOverlayShape(
-                  overlayRadius: 14,
-                ),
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
                 activeTrackColor: Theme.of(context).primaryColor,
-                inactiveTrackColor: isDark ? Colors.grey[700] : Colors.grey[300],
+                inactiveTrackColor:
+                    isDark ? Colors.grey[700] : Colors.grey[300],
                 thumbColor: Theme.of(context).primaryColor,
                 overlayColor: Theme.of(context).primaryColor.withOpacity(0.2),
               ),
@@ -765,13 +809,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 min: 0.0,
                 max: positionData.duration.inMilliseconds.toDouble(),
                 value: positionData.position.inMilliseconds.toDouble().clamp(
-                      0.0,
-                      positionData.duration.inMilliseconds.toDouble(),
-                    ),
+                  0.0,
+                  positionData.duration.inMilliseconds.toDouble(),
+                ),
                 onChanged: (value) {
-                  _audioPlayer.seek(
-                    Duration(milliseconds: value.round()),
-                  );
+                  _audioPlayer.seek(Duration(milliseconds: value.round()));
                 },
               ),
             ),
@@ -808,7 +850,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       stream: _audioPlayer.volumeStream,
       builder: (context, snapshot) {
         final volume = snapshot.data ?? 1.0;
-        
+
         return Row(
           children: [
             IconButton(
@@ -831,8 +873,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                   overlayShape: const RoundSliderOverlayShape(
                     overlayRadius: 12,
                   ),
-                  activeTrackColor: Theme.of(context).primaryColor.withOpacity(0.7),
-                  inactiveTrackColor: isDark ? Colors.grey[700] : Colors.grey[300],
+                  activeTrackColor: Theme.of(
+                    context,
+                  ).primaryColor.withOpacity(0.7),
+                  inactiveTrackColor:
+                      isDark ? Colors.grey[700] : Colors.grey[300],
                   thumbColor: Theme.of(context).primaryColor,
                   overlayColor: Theme.of(context).primaryColor.withOpacity(0.2),
                 ),
@@ -875,17 +920,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         ),
       ),
       child: Center(
-        child: isLoading
-            ? CircularProgressIndicator(
-                valueColor: AlwaysStoppedAnimation<Color>(
-                  isDark ? Colors.white70 : Colors.white,
+        child:
+            isLoading
+                ? CircularProgressIndicator(
+                  valueColor: AlwaysStoppedAnimation<Color>(
+                    isDark ? Colors.white70 : Colors.white,
+                  ),
+                )
+                : Icon(
+                  Icons.music_note,
+                  size: 80,
+                  color: isDark ? Colors.white30 : Colors.white70,
                 ),
-              )
-            : Icon(
-                Icons.music_note,
-                size: 80,
-                color: isDark ? Colors.white30 : Colors.white70,
-              ),
       ),
     );
   }

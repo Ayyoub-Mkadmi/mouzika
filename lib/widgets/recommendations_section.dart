@@ -45,8 +45,12 @@ class RecommendationsSectionState extends State<RecommendationsSection>
 
   Future<void> _loadRecommendations({bool forceRefresh = false}) async {
     if (!mounted) return;
+
+    // Only show full loading state on initial load (no existing results)
+    final isInitialLoad = _recommendations.isEmpty;
+
     setState(() {
-      _isLoading = true;
+      _isLoading = isInitialLoad;
       _hasError = false;
     });
 
@@ -55,24 +59,26 @@ class RecommendationsSectionState extends State<RecommendationsSection>
           .getRecommendations(forceRefresh: forceRefresh);
       if (!mounted) return;
       setState(() {
-        _recommendations = results;
+        // Only replace if we got results; keep old ones if API returned empty
+        if (results.isNotEmpty) {
+          _recommendations = results;
+        }
         _isLoading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
-        _hasError = true;
+        // Only show error if we have no existing results to fall back on
+        _hasError = _recommendations.isEmpty;
       });
     }
   }
 
-  /// Public method to refresh from outside
   void refresh() => _loadRecommendations(forceRefresh: true);
 
   @override
   Widget build(BuildContext context) {
-    // Don't show the section if empty and not loading
     if (!_isLoading && _recommendations.isEmpty && !_hasError) {
       return const SizedBox.shrink();
     }
@@ -114,15 +120,19 @@ class RecommendationsSectionState extends State<RecommendationsSection>
             ),
           ),
           const SizedBox(width: 8),
-          Text(
-            'Recommended For You',
-            style: GoogleFonts.poppins(
-              fontSize: 20,
-              fontWeight: FontWeight.w600,
-              color: isDark ? Colors.white : Colors.black87,
+          Flexible(
+            child: Text(
+              'Recommended For You',
+              style: GoogleFonts.poppins(
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+                color: isDark ? Colors.white : Colors.black87,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
-          const Spacer(),
+          const SizedBox(width: 8),
           if (!_isLoading)
             Material(
               color: Colors.transparent,
@@ -287,16 +297,17 @@ class RecommendationsSectionState extends State<RecommendationsSection>
   }
 
   Widget _buildRecommendationList(bool isDark) {
+    final displayList = _recommendations;
     return SizedBox(
       height: 220,
       child: AnimationLimiter(
         child: ListView.builder(
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          itemCount: _recommendations.length,
+          itemCount: displayList.length,
           physics: const BouncingScrollPhysics(),
           itemBuilder: (context, index) {
-            final video = _recommendations[index];
+            final video = displayList[index];
             return AnimationConfiguration.staggeredList(
               position: index,
               duration: const Duration(milliseconds: 400),
@@ -330,108 +341,8 @@ class RecommendationsSectionState extends State<RecommendationsSection>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Thumbnail with play overlay
-              Container(
-                width: 150,
-                height: 150,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: isDark
-                          ? Colors.black.withOpacity(0.4)
-                          : Colors.black.withOpacity(0.12),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Image.network(
-                        video.thumbnailUrl,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) => Container(
-                          color: isDark ? Colors.grey[800] : Colors.grey[200],
-                          child: Icon(
-                            Icons.music_note_rounded,
-                            size: 40,
-                            color:
-                                isDark ? Colors.grey[600] : Colors.grey[400],
-                          ),
-                        ),
-                      ),
-                      // Gradient overlay
-                      Positioned(
-                        bottom: 0,
-                        left: 0,
-                        right: 0,
-                        child: Container(
-                          height: 50,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.transparent,
-                                Colors.black.withOpacity(0.6),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      // Duration badge
-                      Positioned(
-                        bottom: 6,
-                        right: 6,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.75),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            video.duration,
-                            style: GoogleFonts.poppins(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ),
-                      // Play icon overlay
-                      Positioned(
-                        bottom: 6,
-                        left: 6,
-                        child: Container(
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            color: Theme.of(context)
-                                .primaryColor
-                                .withOpacity(0.9),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            Icons.play_arrow_rounded,
-                            color: Colors.white,
-                            size: 18,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              _buildThumbnail(video, isDark, 150, 150),
               const SizedBox(height: 10),
-              // Title
               Text(
                 video.title,
                 maxLines: 2,
@@ -457,6 +368,236 @@ class RecommendationsSectionState extends State<RecommendationsSection>
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  /// Grid card for expanded view — uses Material+InkWell so the
+  /// download button gesture doesn't get swallowed by the parent.
+  Widget _buildGridCard(VideoResult video, bool isDark) {
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? Colors.grey[850] : Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: isDark
+                ? Colors.black.withOpacity(0.3)
+                : Colors.black.withOpacity(0.08),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () {
+            HapticFeedback.lightImpact();
+            widget.onPlay(video);
+          },
+          onLongPress: () {
+            HapticFeedback.mediumImpact();
+            _showDownloadSheet(video, isDark);
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 3,
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(16),
+                  ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _buildThumbnailImage(video, isDark),
+                      // Duration badge
+                      Positioned(
+                        bottom: 4,
+                        right: 4,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withOpacity(0.75),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            video.duration,
+                            style: GoogleFonts.poppins(
+                              color: Colors.white,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        video.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: isDark ? Colors.white : Colors.black87,
+                          height: 1.3,
+                        ),
+                      ),
+                      const Spacer(),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              video.channelTitle.isNotEmpty
+                                  ? video.channelTitle
+                                  : video.duration,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.poppins(
+                                fontSize: 10,
+                                color: isDark ? Colors.grey[500] : Colors.grey[600],
+                              ),
+                            ),
+                          ),
+                          // Download button — wrapped in its own GestureDetector
+                          // that stops the tap from reaching the parent InkWell.
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              HapticFeedback.mediumImpact();
+                              widget.onDownload(video);
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.download_rounded,
+                                size: 22,
+                                color: Theme.of(context).primaryColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThumbnail(VideoResult video, bool isDark, double width, double height) {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: isDark
+                ? Colors.black.withOpacity(0.4)
+                : Colors.black.withOpacity(0.12),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _buildThumbnailImage(video, isDark),
+            // Gradient overlay
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: Container(
+                height: 50,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.transparent,
+                      Colors.black.withOpacity(0.6),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            // Duration badge
+            Positioned(
+              bottom: 6,
+              right: 6,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.75),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  video.duration,
+                  style: GoogleFonts.poppins(
+                    color: Colors.white,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+            // Play icon overlay
+            Positioned(
+              bottom: 6,
+              left: 6,
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).primaryColor.withOpacity(0.9),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  size: 18,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThumbnailImage(VideoResult video, bool isDark) {
+    return Image.network(
+      video.thumbnailUrl,
+      fit: BoxFit.cover,
+      errorBuilder: (context, error, stackTrace) => Container(
+        color: isDark ? Colors.grey[800] : Colors.grey[200],
+        child: Icon(
+          Icons.music_note_rounded,
+          size: 40,
+          color: isDark ? Colors.grey[600] : Colors.grey[400],
         ),
       ),
     );

@@ -10,13 +10,10 @@ import 'package:mouzika/models/playlist.dart';
 import 'package:mouzika/models/track.dart';
 import 'package:mouzika/models/video_result.dart';
 import 'package:mouzika/services/api_service.dart';
-import 'package:mouzika/services/audio_player_manager.dart';
+import 'package:mouzika/services/auto_play_service.dart';
 import 'package:mouzika/services/downloader.dart';
 import 'package:mouzika/services/recommendation_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:just_audio/just_audio.dart';
-import 'package:just_audio_background/just_audio_background.dart';
-import 'package:youtube_explode_dart/youtube_explode_dart.dart' hide Playlist;
 
 import '../widgets/search_bar_widget.dart';
 import '../widgets/search_result_item.dart';
@@ -24,8 +21,7 @@ import '../widgets/recently_played_section.dart';
 import '../widgets/playlists_section.dart';
 import '../widgets/search_state_widgets.dart';
 import '../widgets/recommendations_section.dart';
-// *** IMPORT THE API KEY SETTINGS SCREEN ***
-import 'api_key_settings_screen.dart'; 
+import 'api_key_settings_screen.dart';
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
@@ -35,10 +31,12 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen>
-    with SingleTickerProviderStateMixin {
+    with AutomaticKeepAliveClientMixin, SingleTickerProviderStateMixin {
   final TextEditingController _controller = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
   List<VideoResult> _results = [];
   bool _isLoading = false;
+  bool _isLoadingMore = false;
   String? _error;
   bool _isSearchMode = false;
   List<Track> _tracks = [];
@@ -48,21 +46,30 @@ class _SearchScreenState extends State<SearchScreen>
   late Box<String> recentlyPlayedBox;
   late AnimationController _animationController;
   late Animation<double> _fadeAnimation;
-  final YoutubeExplode _ytExplode = YoutubeExplode();
-  bool _isFetchingStream = false;
+  SearchSession? _searchSession;
+  int _searchGeneration = 0;
+  int _playGeneration = 0;
+  String? _pageError;
+  String? _streamingVideoId; // ID of the song currently being stream-loaded
 
-  /// Debounce timer to prevent rapid-fire search calls
   Timer? _debounceTimer;
 
-  /// Key for the recommendations section to allow refresh
+  /// Download progress tracking: videoId → progress (0.0–1.0)
+  final Map<String, double> _downloadProgress = {};
+  final Set<String> _downloadedIds = {};
+
+  final ScrollController _scrollController = ScrollController();
+
   final GlobalKey<RecommendationsSectionState> _recommendationsKey =
       GlobalKey<RecommendationsSectionState>();
 
-  // *** Variables for hidden access gesture ***
+  // Hidden access gesture
   int _tapCount = 0;
   DateTime? _lastTapTime;
-  final Duration _tapInterval = const Duration(milliseconds: 400); // Max interval between taps
-  // *** End variables for hidden access gesture ***
+  final Duration _tapInterval = const Duration(milliseconds: 400);
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
@@ -77,6 +84,7 @@ class _SearchScreenState extends State<SearchScreen>
       CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
     );
     _animationController.forward();
+    _scrollController.addListener(_onScroll);
   }
 
   Future<void> _initHive() async {
@@ -88,6 +96,14 @@ class _SearchScreenState extends State<SearchScreen>
     }
     _loadTracks();
     _loadRecentlyPlayed();
+    _loadDownloadedIds();
+  }
+
+  void _loadDownloadedIds() {
+    _downloadedIds.clear();
+    for (final track in trackBox.values) {
+      _downloadedIds.add(track.videoId);
+    }
   }
 
   Future<void> _loadTracks() async {
@@ -99,6 +115,7 @@ class _SearchScreenState extends State<SearchScreen>
             return file.existsSync();
           }).toList();
     });
+    _loadDownloadedIds();
   }
 
   Future<void> _loadRecentlyPlayed() async {
@@ -106,20 +123,15 @@ class _SearchScreenState extends State<SearchScreen>
     final recentIds = recentlyPlayedBox.values.toList();
     final currentTracks = List<Track>.from(_tracks);
     if (recentIds.isEmpty) {
-      setState(() {
-        _recentlyPlayedTracks = currentTracks;
-      });
+      setState(() => _recentlyPlayedTracks = currentTracks);
       return;
     }
     final sortedTracks = <Track>[];
     final addedIds = <String>{};
     for (final id in recentIds.reversed) {
-      final track = currentTracks.firstWhere(
-        (t) => t.videoId == id,
-        orElse: () => null as Track,
-      );
-      if (track != null && addedIds.add(track.videoId)) {
-        sortedTracks.add(track);
+      final matches = currentTracks.where((t) => t.videoId == id);
+      if (matches.isNotEmpty && addedIds.add(matches.first.videoId)) {
+        sortedTracks.add(matches.first);
       }
     }
     for (final track in currentTracks) {
@@ -127,9 +139,7 @@ class _SearchScreenState extends State<SearchScreen>
         sortedTracks.add(track);
       }
     }
-    setState(() {
-      _recentlyPlayedTracks = sortedTracks;
-    });
+    setState(() => _recentlyPlayedTracks = sortedTracks);
   }
 
   Future<void> _loadPlaylists() async {
@@ -152,75 +162,115 @@ class _SearchScreenState extends State<SearchScreen>
   @override
   void dispose() {
     _debounceTimer?.cancel();
+    _searchSession?.dispose();
+    _searchGeneration++;
+    _scrollController.dispose();
     _animationController.dispose();
     _controller.dispose();
-    _ytExplode.close();
+    _searchFocus.dispose();
     super.dispose();
   }
 
-  Future<void> _searchVideos(String query) async {
-    // Cancel any pending debounce
-    _debounceTimer?.cancel();
-
-    if (query.trim().isEmpty) {
-      if (!mounted) return;
-      setState(() {
-        _isSearchMode = false;
-        _results = [];
-        _error = null;
-      });
-      return;
-    }
-
-    if (!mounted) return;
-    setState(() {
-      _isSearchMode = true;
-      _isLoading = true;
-      _error = null;
-    });
-
-    try {
-      final results = await ApiService.searchVideos(query.trim());
-      if (!mounted) return;
-      setState(() {
-        _results = results;
-      });
-      _animationController.reset();
-      _animationController.forward();
-
-      // Record for recommendation engine (non-blocking)
-      RecommendationService().recordSearch(query.trim());
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = "Failed to fetch results. Please try again.";
-      });
-    }
-    if (!mounted) return;
-    setState(() {
-      _isLoading = false;
-    });
+  void _invalidateSearch() {
+    _searchGeneration++;
+    _searchSession?.dispose();
+    _searchSession = null;
   }
 
-  /// Debounced search — waits 500ms after last keystroke before searching
+  void _onScroll() {
+    if (!_isSearchMode || _isLoadingMore || _isLoading || _pageError != null)
+      return;
+    if (!(_searchSession?.hasMoreResults ?? false)) return;
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 200) {
+      _loadMoreResults();
+    }
+  }
+
+  Future<void> _loadMoreResults() async {
+    final session = _searchSession;
+    final generation = _searchGeneration;
+    if (!mounted ||
+        _isLoadingMore ||
+        session == null ||
+        !session.hasMoreResults)
+      return;
+    setState(() {
+      _isLoadingMore = true;
+      _pageError = null;
+    });
+    try {
+      final moreResults = await session.loadMore();
+      if (!mounted || generation != _searchGeneration) return;
+      final ids = _results.map((v) => v.videoId).toSet();
+      setState(
+        () => _results.addAll(moreResults.where((v) => ids.add(v.videoId))),
+      );
+    } catch (_) {
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() => _pageError = 'Could not load more songs. Tap to retry.');
+    } finally {
+      if (mounted && generation == _searchGeneration) {
+        setState(() => _isLoadingMore = false);
+      }
+    }
+  }
+
+  Future<void> _searchVideos(String query) async {
+    _debounceTimer?.cancel();
+    _invalidateSearch();
+    if (!mounted) return;
+    final generation = _searchGeneration;
+    final normalized = query.trim();
+    setState(() {
+      _isSearchMode = normalized.isNotEmpty;
+      _isLoading = normalized.isNotEmpty;
+      _isLoadingMore = false;
+      _pageError = null;
+      _error = null;
+      _results = [];
+    });
+    if (normalized.isEmpty) return;
+    final session = SearchSession();
+    _searchSession = session;
+    try {
+      final results = await session.search(normalized);
+      if (!mounted || generation != _searchGeneration) return;
+      final ids = <String>{};
+      setState(
+        () => _results = results.where((v) => ids.add(v.videoId)).toList(),
+      );
+      _animationController.forward(from: 0);
+      unawaited(RecommendationService().recordSearch(normalized));
+    } catch (_) {
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() => _error = 'Failed to fetch results. Please try again.');
+    } finally {
+      if (mounted && generation == _searchGeneration) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
   void _onSearchChanged(String value) {
     _debounceTimer?.cancel();
-
-    if (value.isEmpty && _isSearchMode) {
-      if (!mounted) return;
-      setState(() {
+    // Invalidate immediately, including during the debounce and when cleared.
+    _invalidateSearch();
+    setState(() {
+      _isLoading = false;
+      _isLoadingMore = false;
+      _pageError = null;
+      _error = null;
+      if (value.trim().isEmpty) {
         _isSearchMode = false;
         _results = [];
-        _error = null;
-      });
-      return;
-    }
-
-    // Only auto-search if query is at least 3 chars
-    if (value.length >= 3) {
-      _debounceTimer = Timer(const Duration(milliseconds: 600), () {
-        _searchVideos(value);
-      });
+      }
+    });
+    if (value.trim().length >= 3) {
+      _debounceTimer = Timer(
+        const Duration(milliseconds: 350),
+        () => _searchVideos(value),
+      );
     }
   }
 
@@ -232,27 +282,39 @@ class _SearchScreenState extends State<SearchScreen>
     _loadRecentlyPlayed();
   }
 
+  /// Download a video — with progress tracking.
   void _onDownloadVideo(VideoResult video) async {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Starting download for "${video.title}"...',
-          style: GoogleFonts.poppins(),
-        ),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
+    if (_downloadProgress.containsKey(video.videoId)) return;
+    if (_downloadedIds.contains(video.videoId)) return;
+
+    if (!mounted) return;
+    setState(() => _downloadProgress[video.videoId] = 0.0);
+
+    final ok = await Downloader.downloadAndStore(
+      video,
+      onProgress: (progress) {
+        if (!mounted) return;
+        if (progress < 0) {
+          setState(() => _downloadProgress.remove(video.videoId));
+          return;
+        }
+        setState(() => _downloadProgress[video.videoId] = progress);
+      },
     );
-    final ok = await Downloader.downloadAndStore(video);
+
+    if (!mounted) return;
+    setState(() {
+      _downloadProgress.remove(video.videoId);
+      if (ok) _downloadedIds.add(video.videoId);
+    });
+
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          ok
-              ? 'Saved "${video.title}" to your library'
-              : 'Download failed – try again',
-          style: GoogleFonts.poppins(),
+          ok ? '✓ Saved "${video.title}"' : '✗ Download failed – try again',
+          style: GoogleFonts.poppins(fontSize: 13),
         ),
         backgroundColor: ok ? Colors.green[700] : Colors.red[700],
         behavior: SnackBarBehavior.floating,
@@ -262,68 +324,35 @@ class _SearchScreenState extends State<SearchScreen>
     _loadTracks();
     _loadRecentlyPlayed();
 
-    // Invalidate recommendation cache after new download
     if (ok) {
       RecommendationService().invalidateCache();
       _recommendationsKey.currentState?.refresh();
     }
   }
 
+  /// Play a video stream — uses StreamResolver + AutoPlay.
+  /// Loading state is shown in the mini player via StreamLoadingState.
   Future<void> _onPlayVideo(VideoResult video) async {
-    if (_isFetchingStream) return;
     if (!mounted) return;
-    setState(() {
-      _isFetchingStream = true;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Preparing stream for "${video.title}"...',
-          style: GoogleFonts.poppins(),
-        ),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
+    final generation = ++_playGeneration;
+    setState(() => _streamingVideoId = video.videoId);
     try {
-      final manifest = await _ytExplode.videos.streamsClient.getManifest(video.videoId);
-      final audioStreamInfo = manifest.audioOnly.withHighestBitrate();
-      final streamUrl = audioStreamInfo.url;
-      final mediaItem = MediaItem(
-        id: streamUrl.toString(),
-        title: video.title,
-        artUri: Uri.parse(video.thumbnailUrl),
-        artist: video.channelTitle.isNotEmpty ? video.channelTitle : "Unknown Artist",
-        extras: {'videoId': video.videoId},
-      );
-      final audioSource = AudioSource.uri(streamUrl, tag: mediaItem);
-      await AudioPlayerManager().setAudioSource(audioSource);
-      await AudioPlayerManager().audioPlayer.seek(Duration.zero);
-      AudioPlayerManager().play();
-      if (mounted) {
-        ScaffoldMessenger.of(context).removeCurrentSnackBar();
-      }
-    } catch (e) {
-      print("Error fetching or playing stream: $e");
-      if (mounted) {
-        ScaffoldMessenger.of(context).removeCurrentSnackBar();
+      await AutoPlayService().startSession(video);
+    } catch (_) {
+      if (mounted && generation == _playGeneration) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(
-              'Failed to play stream: ${e.toString()}',
-              style: GoogleFonts.poppins(),
+            content: const Text('Could not play this song. Please try again.'),
+            action: SnackBarAction(
+              label: 'Retry',
+              onPressed: () => _onPlayVideo(video),
             ),
-            backgroundColor: Colors.red[700],
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           ),
         );
       }
     } finally {
-      if (mounted) {
-        setState(() {
-          _isFetchingStream = false;
-        });
+      if (mounted && generation == _playGeneration) {
+        setState(() => _streamingVideoId = null);
       }
     }
   }
@@ -340,6 +369,7 @@ class _SearchScreenState extends State<SearchScreen>
     } else if (_results.isEmpty) {
       return SearchStateWidgets.buildEmptyState(context, _fadeAnimation, () {
         if (!mounted) return;
+        _invalidateSearch();
         setState(() {
           _isSearchMode = false;
           _controller.clear();
@@ -347,28 +377,50 @@ class _SearchScreenState extends State<SearchScreen>
         FocusScope.of(context).unfocus();
       });
     }
-    return Stack(
-      children: [
-        AnimationLimiter(
-          child: ListView.builder(
-            padding: const EdgeInsets.only(top: 8, bottom: 24),
-            itemCount: _results.length,
-            physics: const BouncingScrollPhysics(),
-            itemBuilder:
-                (context, index) => SearchResultItem(
-                  video: _results[index],
-                  index: index,
-                  onDownload: _onDownloadVideo,
-                  onPlay: _onPlayVideo,
+    return AnimationLimiter(
+      child: ListView.builder(
+        controller: _scrollController,
+        padding: const EdgeInsets.only(top: 8, bottom: 80),
+        itemCount:
+            _results.length + (_isLoadingMore || _pageError != null ? 1 : 0),
+        physics: const BouncingScrollPhysics(),
+        itemBuilder: (context, index) {
+          // Loading spinner at the bottom during infinite scroll
+          if (index == _results.length) {
+            if (_pageError != null) {
+              return TextButton(
+                onPressed: _loadMoreResults,
+                child: Text(_pageError!),
+              );
+            }
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Center(
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Theme.of(context).primaryColor,
+                  ),
                 ),
-          ),
-        ),
-        if (_isFetchingStream)
-          Container(
-            color: Colors.black.withOpacity(0.3),
-            child: const Center(child: CircularProgressIndicator()),
-          ),
-      ],
+              ),
+            );
+          }
+
+          final video = _results[index];
+          return SearchResultItem(
+            video: video,
+            index: index,
+            onDownload: _onDownloadVideo,
+            onPlay: _onPlayVideo,
+            isDownloading: _downloadProgress.containsKey(video.videoId),
+            isDownloaded: _downloadedIds.contains(video.videoId),
+            isStreamLoading: _streamingVideoId == video.videoId,
+            downloadProgress: _downloadProgress[video.videoId] ?? 0.0,
+          );
+        },
+      ),
     );
   }
 
@@ -376,7 +428,7 @@ class _SearchScreenState extends State<SearchScreen>
     final bool hasContent = _tracks.isNotEmpty || _playlists.isNotEmpty;
     if (!hasContent) {
       return SearchStateWidgets.buildWelcomeState(context, () {
-        FocusScope.of(context).requestFocus(FocusNode());
+        _searchFocus.requestFocus();
         _controller.selection = TextSelection(
           baseOffset: 0,
           extentOffset: _controller.text.length,
@@ -395,7 +447,6 @@ class _SearchScreenState extends State<SearchScreen>
               _loadRecentlyPlayed();
             },
           ),
-          // Recommendation section
           RecommendationsSection(
             key: _recommendationsKey,
             onPlay: _onPlayVideo,
@@ -412,57 +463,50 @@ class _SearchScreenState extends State<SearchScreen>
     );
   }
 
-  // *** Function to handle taps for hidden access ***
   void _handleTap() {
     final now = DateTime.now();
     if (_lastTapTime == null || now.difference(_lastTapTime!) > _tapInterval) {
-      // If first tap or interval too long, reset count
       _tapCount = 1;
     } else {
-      // Increment count if within interval
       _tapCount++;
     }
     _lastTapTime = now;
 
     if (_tapCount >= 4) {
-      // Reset count and navigate
       _tapCount = 0;
-      _lastTapTime = null; // Reset time as well
-      print("Navigating to API Key Settings..."); // Debug print
+      _lastTapTime = null;
       Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => const ApiKeySettingsScreen()),
       );
     }
-    // Optional: print tap count for debugging
-    // print("Tap count: $_tapCount");
   }
-  // *** End function for hidden access ***
 
   @override
   Widget build(BuildContext context) {
-    // *** Wrap the main Column with GestureDetector ***
+    super.build(context);
+
     return GestureDetector(
-      onTap: _handleTap, // Call the tap handler
-      // Use HitTestBehavior.opaque to ensure taps on empty space are caught
-      behavior: HitTestBehavior.opaque, 
+      onTap: _handleTap,
+      behavior: HitTestBehavior.opaque,
       child: Column(
         children: [
           SearchBarWidget(
             controller: _controller,
+            focusNode: _searchFocus,
             onSubmitted: _searchVideos,
             onChanged: _onSearchChanged,
             onSearchPressed: () => _searchVideos(_controller.text),
           ),
           Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 400),
-              child: _isSearchMode ? _buildSearchResults() : _buildHomeContent(),
+            child: GestureDetector(
+              onTap: () => FocusScope.of(context).unfocus(),
+              child:
+                  _isSearchMode ? _buildSearchResults() : _buildHomeContent(),
             ),
           ),
         ],
       ),
     );
-    // *** End GestureDetector wrapper ***
   }
 }

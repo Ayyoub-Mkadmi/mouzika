@@ -1,30 +1,38 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:mouzika/main.dart';
+import 'package:mouzika/models/video_result.dart';
+import 'package:mouzika/services/stream_loading_state.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
-
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
-
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
-  });
+  testWidgets(
+    'pending song changes remain visible while loading stays active',
+    (tester) async {
+      final loading = StreamLoadingState();
+      addTearDown(loading.stopLoading);
+      VideoResult song(String title) => VideoResult(
+        videoId: title,
+        title: title,
+        thumbnailUrl: '',
+        duration: '03:00',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ListenableBuilder(
+            listenable: loading,
+            builder: (context, _) => Text(loading.video?.title ?? 'idle'),
+          ),
+        ),
+      );
+      loading.startLoading(song('First song'));
+      await tester.pump();
+      expect(find.text('First song'), findsOneWidget);
+      loading.startLoading(song('Latest song'));
+      await tester.pump();
+      expect(find.text('Latest song'), findsOneWidget);
+      expect(find.text('First song'), findsNothing);
+      loading.stopLoading();
+      await tester.pump();
+      expect(find.text('idle'), findsOneWidget);
+    },
+  );
 }

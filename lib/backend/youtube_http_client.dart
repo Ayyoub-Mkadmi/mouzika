@@ -17,18 +17,29 @@ class ProxyHttpClient extends YoutubeHttpClient {
   final http.Client _client = http.Client();
 
   /// Per-request timeout (prevents hanging on dead proxies).
-  static const Duration _timeout = Duration(seconds: 12);
+  static const Duration _timeout = Duration(seconds: 14);
 
   ProxyHttpClient(this.gateway);
 
   /*-----------------------------------------------------------
   | helpers
   `-----------------------------------------------------------*/
-  Uri _buildProxyUri(dynamic originalUrl) =>
-      Uri.parse('$gateway${Uri.encodeFull(originalUrl.toString())}');
+  Uri _buildProxyUri(dynamic originalUrl) {
+    final targetUrl = originalUrl.toString();
+    // Some proxies want the URL encoded, others want it raw.
+    // Uri.encodeFull handles spaces and non-ASCII safely.
+    final encoded = Uri.encodeFull(targetUrl);
+    return Uri.parse('$gateway$encoded');
+  }
 
-  Future<http.Response> _doGet(Uri uri, Map<String, String>? headers) =>
-      _client.get(uri, headers: headers).timeout(_timeout);
+  Future<http.Response> _doGet(Uri uri, Map<String, String>? headers) {
+    // Merge in a User-Agent to avoid 403s from some proxies
+    final mergedHeaders = <String, String>{
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36',
+      ...?headers,
+    };
+    return _client.get(uri, headers: mergedHeaders).timeout(_timeout);
+  }
 
   /*-----------------------------------------------------------
   | YoutubeHttpClient overrides

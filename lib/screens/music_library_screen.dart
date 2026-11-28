@@ -1,10 +1,10 @@
+import '../services/playback_actions.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:mouzika/services/audio_player_manager.dart'; // Assuming correct path
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hive/hive.dart'; // Import Hive
@@ -83,9 +83,14 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
               )
               .cast<File>()
               .toList();
-      // Sort files alphabetically by name
+      final titles = {
+        for (final track in _trackBox.values) track.mp3Path: track.title,
+      };
       files.sort(
-        (a, b) => a.path.split('/').last.compareTo(b.path.split('/').last),
+        (a, b) =>
+            (titles[a.path] ?? a.uri.pathSegments.last).toLowerCase().compareTo(
+              (titles[b.path] ?? b.uri.pathSegments.last).toLowerCase(),
+            ),
       );
       setState(() {
         _mp3Files = files;
@@ -495,7 +500,8 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
 
   Widget _buildMusicItem(File file, int index, List<File> allFiles) {
     final fileName = file.path.split('/').last;
-    final formattedName = _formatFileName(fileName);
+    final formattedName =
+        _findTrackByPath(file.path)?.title ?? _formatFileName(fileName);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final track = _findTrackByPath(file.path);
     final thumbPath = track?.thumbPath ?? '';
@@ -582,11 +588,11 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
                   onTap: () async {
                     HapticFeedback.lightImpact();
                     // Corrected method call
-                    await AudioPlayerManager().setPlaylist(
+                    await playLocalTracks(
+                      context,
                       allFiles,
                       initialIndex: index,
                     );
-                    AudioPlayerManager().play();
                   },
                   child: Padding(
                     padding: const EdgeInsets.all(12),
@@ -676,11 +682,11 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
                           onPressed: () async {
                             HapticFeedback.lightImpact();
                             // Corrected method call
-                            await AudioPlayerManager().setPlaylist(
+                            await playLocalTracks(
+                              context,
                               allFiles,
                               initialIndex: index,
                             );
-                            AudioPlayerManager().play();
                           },
                         ),
                       ],

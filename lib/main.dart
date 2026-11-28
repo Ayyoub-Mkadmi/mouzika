@@ -16,7 +16,7 @@ import 'package:firebase_core/firebase_core.dart';
 // Define your primary color constant
 const Color kPrimaryPurple = Color.fromARGB(255, 102, 70, 249);
 
-void main() async {
+Future<void> main() async {
   // Make main async
   
   WidgetsFlutterBinding.ensureInitialized(); // Ensure bindings are initialized

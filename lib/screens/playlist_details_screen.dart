@@ -1,3 +1,4 @@
+import '../services/playback_actions.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,7 +7,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart'; // Import Hive
 import 'package:mouzika/models/track.dart'; // Import Track model
 import 'package:mouzika/screens/song_picker_screen.dart';
-import 'package:mouzika/services/audio_player_manager.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart'; // Import Provider
 import '../providers/theme_provider.dart'; // Import ThemeProvider
@@ -178,7 +178,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
     }
   }
 
-  void _playSong(int index) {
+  Future<void> _playSong(int index) async {
     if (index < 0 || index >= _playlist.songs.length) return; // Bounds check
     HapticFeedback.lightImpact();
     // Filter list again just before playing to ensure files exist
@@ -195,11 +195,11 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
     );
 
     if (playableIndex != -1) {
-      AudioPlayerManager().setPlaylist(
+      await playLocalTracks(
+        context,
         playableFiles,
         initialIndex: playableIndex,
       );
-      AudioPlayerManager().play();
     } else {
       // Handle case where the selected song file was deleted just before playing
       ScaffoldMessenger.of(context).showSnackBar(
@@ -217,7 +217,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
     }
   }
 
-  void _playAll() {
+  Future<void> _playAll() async {
     if (_playlist.songs.isEmpty) return;
     HapticFeedback.mediumImpact();
     // Filter list again just before playing to ensure files exist
@@ -228,8 +228,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
             .toList();
 
     if (playableFiles.isNotEmpty) {
-      AudioPlayerManager().setPlaylist(playableFiles, initialIndex: 0);
-      AudioPlayerManager().play();
+      await playLocalTracks(context, playableFiles, initialIndex: 0);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -453,7 +452,13 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                     }
                     final path = _playlist.songs[index];
                     final fileName = p.basename(path);
-                    final formattedName = _formatFileName(fileName);
+                    final matches = _trackBox.values.where(
+                      (track) => track.mp3Path == path,
+                    );
+                    final formattedName =
+                        matches.isEmpty
+                            ? _formatFileName(fileName)
+                            : matches.first.title;
 
                     // Try to find thumbnail path by replacing mp3 with jpg in the path
                     final String potentialThumbPath = path
@@ -500,7 +505,10 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                                     ),
                                     actions: <Widget>[
                                       TextButton(
-                                        onPressed: () => Navigator.of(context).pop(false),
+                                        onPressed:
+                                            () => Navigator.of(
+                                              context,
+                                            ).pop(false),
                                         child: Text(
                                           'CANCEL',
                                           style: GoogleFonts.poppins(
@@ -509,7 +517,9 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                                         ),
                                       ),
                                       TextButton(
-                                        onPressed: () => Navigator.of(context).pop(true),
+                                        onPressed:
+                                            () =>
+                                                Navigator.of(context).pop(true),
                                         child: Text(
                                           'REMOVE',
                                           style: GoogleFonts.poppins(
@@ -533,15 +543,13 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                               ),
                               decoration: BoxDecoration(
                                 gradient: LinearGradient(
-                                  colors: isDark
-                                      ? [
-                                          Colors.grey[850]!,
-                                          Colors.grey[800]!,
-                                        ]
-                                      : [
-                                          Colors.white,
-                                          Colors.grey[50]!,
-                                        ],
+                                  colors:
+                                      isDark
+                                          ? [
+                                            Colors.grey[850]!,
+                                            Colors.grey[800]!,
+                                          ]
+                                          : [Colors.white, Colors.grey[50]!],
                                   begin: Alignment.topLeft,
                                   end: Alignment.bottomRight,
                                 ),
@@ -564,15 +572,21 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                                   child: SizedBox(
                                     width: 50,
                                     height: 50,
-                                    child: hasThumb
-                                        ? Image.file(
-                                            File(potentialThumbPath),
-                                            fit: BoxFit.cover,
-                                            errorBuilder:
-                                                (context, error, stackTrace) =>
-                                                    _buildFallbackIcon(context),
-                                          )
-                                        : _buildFallbackIcon(context),
+                                    child:
+                                        hasThumb
+                                            ? Image.file(
+                                              File(potentialThumbPath),
+                                              fit: BoxFit.cover,
+                                              errorBuilder:
+                                                  (
+                                                    context,
+                                                    error,
+                                                    stackTrace,
+                                                  ) => _buildFallbackIcon(
+                                                    context,
+                                                  ),
+                                            )
+                                            : _buildFallbackIcon(context),
                                   ),
                                 ),
                                 title: Text(

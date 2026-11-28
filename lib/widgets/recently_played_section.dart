@@ -1,9 +1,9 @@
+import '../services/playback_actions.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:mouzika/models/track.dart';
-import 'package:mouzika/services/audio_player_manager.dart';
 
 class RecentlyPlayedSection extends StatelessWidget {
   final List<Track> tracks;
@@ -137,11 +137,13 @@ class RecentlyPlayedSection extends StatelessWidget {
                                     .where((t) => File(t.mp3Path).existsSync())
                                     .map((t) => File(t.mp3Path))
                                     .toList();
-                            await AudioPlayerManager().setPlaylist(
+                            await playLocalTracks(
+                              context,
                               playlist,
-                              initialIndex: index,
+                              initialIndex: playlist.indexWhere(
+                                (file) => file.path == track.mp3Path,
+                              ),
                             );
-                            AudioPlayerManager().play();
                             onRefreshTracks();
                           },
                           borderRadius: BorderRadius.circular(16),

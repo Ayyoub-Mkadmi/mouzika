@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:mouzika/screens/playlist_screen.dart';
 import 'package:provider/provider.dart';
@@ -11,27 +10,10 @@ import 'package:flutter/services.dart';
 import 'package:sliding_up_panel/sliding_up_panel.dart';
 import '../widgets/mini_player_widget.dart';
 import 'package:mouzika/services/audio_player_manager.dart';
+import 'package:mouzika/services/stream_loading_state.dart';
 import 'package:just_audio/just_audio.dart';
 
-// Create a provider to pass panel state to children
-class PanelStateProvider extends InheritedWidget {
-  final bool isPanelOpen;
-  
-  const PanelStateProvider({
-    Key? key,
-    required this.isPanelOpen,
-    required Widget child,
-  }) : super(key: key, child: child);
-  
-  static PanelStateProvider? of(BuildContext context) {
-    return context.dependOnInheritedWidgetOfExactType<PanelStateProvider>();
-  }
-  
-  @override
-  bool updateShouldNotify(PanelStateProvider oldWidget) {
-    return isPanelOpen != oldWidget.isPanelOpen;
-  }
-}
+import '../widgets/panel_state_provider.dart';
 
 final GlobalKey<_HomeNavigationState> homeNavKey =
     GlobalKey<_HomeNavigationState>();
@@ -100,9 +82,7 @@ class _HomeNavigationState extends State<HomeNavigation>
     final miniPlayerHeight = 65.0;
 
     final bottomNavBarHeight =
-        kBottomNavigationBarHeight +
-        screenPadding.bottom +
-        24;
+        kBottomNavigationBarHeight + screenPadding.bottom + 24;
 
     final panelMaxHeight =
         screenHeight - appBarHeight - screenPadding.top - bottomNavBarHeight;
@@ -191,57 +171,70 @@ class _HomeNavigationState extends State<HomeNavigation>
         body: StreamBuilder<SequenceState?>(
           stream: _audioPlayer.sequenceStateStream,
           builder: (context, sequenceSnapshot) {
-            final bool showMiniPlayer =
+            final bool hasAudioSource =
                 sequenceSnapshot.hasData &&
                 sequenceSnapshot.data?.currentSource != null;
-            final double contentBottomPadding =
-                showMiniPlayer ? miniPlayerHeight : 0;
+            return ValueListenableBuilder<bool>(
+              valueListenable: StreamLoadingState().isLoading,
+              builder: (context, isStreamLoading, _) {
+                final bool showMiniPlayer = hasAudioSource || isStreamLoading;
+                final double contentBottomPadding =
+                    showMiniPlayer ? miniPlayerHeight : 0;
 
-            return Stack(
-              children: [
-                // Main content area
-                Padding(
-                  padding: EdgeInsets.only(bottom: contentBottomPadding),
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 300),
-                    child: screens[_selectedIndex],
-                  ),
-                ),
-                // SlidingUpPanel with PanelStateProvider
-                SlidingUpPanel(
-                  controller: _panelController,
-                  minHeight: showMiniPlayer ? miniPlayerHeight : 0,
-                  maxHeight: panelMaxHeight,
-                  panel: PanelStateProvider(
-                    isPanelOpen: _isPanelOpen,
-                    child: Builder(
-                      builder: (context) => NowPlayingScreen(
-                        key: ValueKey(sequenceSnapshot.data?.currentSource),
+                return Stack(
+                  children: [
+                    // Main content area
+                    Padding(
+                      padding: EdgeInsets.only(bottom: contentBottomPadding),
+                      child: IndexedStack(
+                        index: _selectedIndex,
+                        children: screens,
                       ),
                     ),
-                  ),
-                  collapsed: Builder(
-                    builder: (context) => MiniPlayerWidget(
-                      key: ValueKey(sequenceSnapshot.data?.currentSource),
-                      onTap: openNowPlayingPanel,
+                    // SlidingUpPanel with PanelStateProvider
+                    SlidingUpPanel(
+                      controller: _panelController,
+                      minHeight: showMiniPlayer ? miniPlayerHeight : 0,
+                      maxHeight: panelMaxHeight,
+                      panel: PanelStateProvider(
+                        isPanelOpen: _isPanelOpen,
+                        child: Builder(
+                          builder:
+                              (context) => NowPlayingScreen(
+                                key: ValueKey(
+                                  sequenceSnapshot.data?.currentSource,
+                                ),
+                              ),
+                        ),
+                      ),
+                      collapsed: Builder(
+                        builder:
+                            (context) => MiniPlayerWidget(
+                              key: ValueKey(
+                                sequenceSnapshot.data?.currentSource,
+                              ),
+                              onTap: openNowPlayingPanel,
+                            ),
+                      ),
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(24.0),
+                      ),
+                      backdropEnabled: true,
+                      backdropOpacity: 0.5,
+                      parallaxEnabled: true,
+                      parallaxOffset: 0.1,
+                      onPanelSlide: (position) {
+                        // Update panel state based on position
+                        final isOpen = position > 0.2;
+                        if (_isPanelOpen != isOpen) {
+                          setState(() => _isPanelOpen = isOpen);
+                        }
+                      },
+                      body: null,
                     ),
-                  ),
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(24.0),
-                  ),
-                  backdropEnabled: true,
-                  backdropOpacity: 0.5,
-                  parallaxEnabled: true,
-                  parallaxOffset: 0.1,
-                  onPanelSlide: (position) {
-                    // Update panel state based on position
-                    setState(() {
-                      _isPanelOpen = position > 0.2; // Consider panel "open" when it's more than 20% expanded
-                    });
-                  },
-                  body: null,
-                ),
-              ],
+                  ],
+                );
+              },
             );
           },
         ),

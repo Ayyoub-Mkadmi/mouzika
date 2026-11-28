@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'playback_requests.dart';
+import 'stream_loading_state.dart';
 import 'dart:io';
 import 'package:just_audio/just_audio.dart';
 import 'package:audio_service/audio_service.dart'; // Keep for MediaItem tag
@@ -10,6 +14,16 @@ class AudioPlayerManager {
   factory AudioPlayerManager() => _instance;
 
   final AudioPlayer _audioPlayer = AudioPlayer();
+  final PlaybackRequests requests = PlaybackRequests();
+  final ValueNotifier<int> selection = ValueNotifier(0);
+
+  int beginSelection() {
+    final request = requests.begin();
+    StreamLoadingState().stopLoading();
+    selection.value = request;
+    return request;
+  }
+
   // Keep track of the current source type (playlist or single)
   SourceType _currentSourceType = SourceType.none;
   ConcatenatingAudioSource? _playlistSource; // Make nullable
@@ -18,74 +32,100 @@ class AudioPlayerManager {
   AudioPlayer get audioPlayer => _audioPlayer;
   List<File> get filePlaylist => _filePlaylist;
   SourceType get currentSourceType => _currentSourceType;
+  ConcatenatingAudioSource? get playlistSource => _playlistSource;
 
   AudioPlayerManager._internal();
 
   // Method for setting a playlist of local files
-  Future<void> setPlaylist(List<File> files, {int initialIndex = 0}) async {
-    _filePlaylist = files;
-    _currentSourceType = SourceType.localPlaylist;
+  Future<void> setPlaylist(
+    List<File> files, {
+    int initialIndex = 0,
+    bool playWhenReady = false,
+  }) async {
+    if (files.isEmpty || initialIndex < 0 || initialIndex >= files.length) {
+      throw ArgumentError('Playlist must contain the selected track');
+    }
+    final request = beginSelection();
 
     // Ensure the tracks box is open
-    final trackBox = Hive.isBoxOpen('tracks') 
-        ? Hive.box<Track>('tracks') 
-        : await Hive.openBox<Track>('tracks');
+    final trackBox =
+        Hive.isBoxOpen('tracks')
+            ? Hive.box<Track>('tracks')
+            : await Hive.openBox<Track>('tracks');
 
-    // Create MediaItems for each file
-    final audioSources = files.map((file) {
-      final fileName = file.path.split('/').last.replaceAll('.mp3', '');
-      
-      // Look up the track in Hive to get the thumbnail path
-      Track? track;
-      try {
-        // Find the track with matching mp3Path - don't use orElse with null
-        for (var t in trackBox.values) {
-          if (t.mp3Path == file.path) {
-            track = t;
-            break;
-          }
-        }
-      } catch (_) {
-        // Handle any potential errors in lookup
-      }
+    final tracksByPath = {
+      for (final track in trackBox.values) track.mp3Path: track,
+    };
+    final audioSources =
+        files.map((file) {
+          final fileName = file.uri.pathSegments.last.replaceAll('.mp3', '');
+          final track = tracksByPath[file.path];
+          // Create MediaItem with artwork if available
+          return AudioSource.uri(
+            Uri.file(file.path),
+            tag: MediaItem(
+              id: file.path, // Use file path as unique ID
+              album: 'Local Files',
+              title: track?.title ?? fileName,
+              artist: 'Unknown Artist',
+              // Set artUri if we have a valid thumbnail path
+              artUri:
+                  track != null &&
+                          track.thumbPath.isNotEmpty &&
+                          File(track.thumbPath).existsSync()
+                      ? Uri.file(track.thumbPath)
+                      : null,
+            ),
+          );
+        }).toList();
 
-      // Create MediaItem with artwork if available
-      return AudioSource.uri(
-        Uri.file(file.path),
-        tag: MediaItem(
-          id: file.path, // Use file path as unique ID
-          album: 'Local Files',
-          title: fileName,
-          artist: 'Unknown Artist',
-          // Set artUri if we have a valid thumbnail path
-          artUri: track != null && track.thumbPath.isNotEmpty && File(track.thumbPath).existsSync()
-              ? Uri.file(track.thumbPath)
-              : null,
-        ),
-      );
-    }).toList();
+    final playlist = ConcatenatingAudioSource(children: audioSources);
+    await requests.run(request, () async {
+      await _audioPlayer.pause();
+      if (!requests.isCurrent(request)) return;
+      _filePlaylist = List.unmodifiable(files);
+      _playlistSource = playlist;
+      _currentSourceType = SourceType.localPlaylist;
+      await _audioPlayer.setAudioSource(playlist, initialIndex: initialIndex);
+      if (requests.isCurrent(request) && playWhenReady) play();
+    });
+  }
 
-    _playlistSource = ConcatenatingAudioSource(children: audioSources);
+  Future<bool> setStreamPlaylist(
+    ConcatenatingAudioSource playlist, {
+    required int request,
+  }) {
+    return requests.run(request, () async {
+      await _audioPlayer.pause();
+      if (!requests.isCurrent(request)) return;
+      _filePlaylist = [];
+      _playlistSource = playlist;
+      _currentSourceType = SourceType.streamPlaylist;
+      await _audioPlayer.setAudioSource(playlist, initialIndex: 0);
+    });
+  }
 
-    await _audioPlayer.setAudioSource(
-      _playlistSource!,
-      initialIndex: initialIndex,
+  Future<void> setAudioSource(AudioSource source) async {
+    final request = beginSelection();
+    await requests.run(request, () async {
+      await _audioPlayer.pause();
+      if (!requests.isCurrent(request)) return;
+      _filePlaylist = [];
+      _playlistSource = null;
+      _currentSourceType = SourceType.singleSource;
+      await _audioPlayer.setAudioSource(source);
+    });
+  }
+
+  void play() {
+    // play() completes when playback finishes, so it must not block commands.
+    unawaited(
+      _audioPlayer.play().catchError((Object error, StackTrace stack) {
+        debugPrint('Playback failed: $error');
+      }),
     );
   }
 
-  // New method for setting a single AudioSource (e.g., for streaming)
-  Future<void> setAudioSource(AudioSource source) async {
-    // Clear local playlist state when setting a single source
-    _filePlaylist = [];
-    _playlistSource = null;
-    _currentSourceType = SourceType.singleSource;
-
-    // Set the single audio source
-    // The source should already have its MediaItem tag set where it's created
-    await _audioPlayer.setAudioSource(source);
-  }
-
-  void play() => _audioPlayer.play();
   void pause() => _audioPlayer.pause();
 
   Future<void> dispose() async {
@@ -94,4 +134,4 @@ class AudioPlayerManager {
 }
 
 // Enum to track the type of source currently loaded
-enum SourceType { none, localPlaylist, singleSource }
+enum SourceType { none, localPlaylist, singleSource, streamPlaylist }
