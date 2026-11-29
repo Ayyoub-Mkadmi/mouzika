@@ -98,6 +98,7 @@ class AudioPlayerManager {
   Future<bool> setStreamPlaylist(
     ConcatenatingAudioSource playlist, {
     required int request,
+    int initialIndex = 0,
   }) {
     return requests.run(request, () async {
       await _audioPlayer.pause();
@@ -105,7 +106,7 @@ class AudioPlayerManager {
       _filePlaylist = [];
       _playlistSource = playlist;
       _currentSourceType = SourceType.streamPlaylist;
-      await _audioPlayer.setAudioSource(playlist, initialIndex: 0);
+      await _audioPlayer.setAudioSource(playlist, initialIndex: initialIndex);
     });
   }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
@@ -32,14 +33,35 @@ class RecommendationsSectionState extends State<RecommendationsSection> {
   String? _activeAlbum;
   List<VideoResult> _albumTracks = [];
   final Map<String, Future<String?>> _albumCovers = {};
+  final Map<String, Future<List<VideoResult>>> _albumSearches = {};
+  final List<Future<void>> _coverLanes = [Future.value(), Future.value()];
+  int _nextCoverLane = 0;
+
+  Future<List<VideoResult>> _searchAlbumTheme(String query) {
+    return _albumSearches.putIfAbsent(query, () async {
+      try {
+        return await ApiService.searchVideos(query);
+      } catch (_) {
+        _albumSearches.remove(query);
+        rethrow;
+      }
+    });
+  }
 
   Future<String?> _coverFor(String query) =>
       _albumCovers.putIfAbsent(query, () async {
+        final lane = _nextCoverLane++ % _coverLanes.length;
+        await _coverLanes[lane];
+        final done = Completer<void>();
+        _coverLanes[lane] = done.future;
         try {
-          final results = await ApiService.searchVideos(query);
+          final results = await _searchAlbumTheme(query);
           return results.isEmpty ? null : results.first.thumbnailUrl;
         } catch (_) {
+          _albumCovers.remove(query);
           return null;
+        } finally {
+          done.complete();
         }
       });
   @override
@@ -133,7 +155,7 @@ class RecommendationsSectionState extends State<RecommendationsSection> {
       _albumTracks = [];
     });
     try {
-      final results = await ApiService.searchVideos(query);
+      final results = await _searchAlbumTheme(query);
       if (mounted && _activeAlbum == query)
         setState(() => _albumTracks = results.take(8).toList());
     } catch (_) {

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:http/http.dart' as http;
+import 'audio_storage_manager.dart';
 
 /// Only completed, validated transfers are published under a playable filename.
 /// Use a versioned directory so older, potentially partial cache files are ignored.
@@ -19,6 +20,7 @@ class AudioFileCache {
     Stream<List<int>>? audioStream,
     int? expectedLength,
     void Function(double)? onProgress,
+    AudioReservation? reservation,
   }) async {
     if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id)) {
       throw ArgumentError.value(id, 'id', 'Invalid audio identifier');
@@ -49,6 +51,7 @@ class AudioFileCache {
       pending.report,
       audioStream,
       expectedLength,
+      reservation,
     );
     try {
       return await pending.result;
@@ -64,6 +67,7 @@ class AudioFileCache {
     void Function(double)? onProgress,
     Stream<List<int>>? audioStream,
     int? expectedLength,
+    AudioReservation? reservation,
   ) async {
     await directory.create(recursive: true);
     final file = File('${directory.path}/$id');
@@ -100,6 +104,9 @@ class AudioFileCache {
         await sink.addStream(
           response.stream.timeout(const Duration(seconds: 60)).map((chunk) {
             received += chunk.length;
+            if (expected != null && received > expected) {
+              throw const FormatException('Audio exceeds declared length');
+            }
             if (expected != null && expected > 0) {
               onProgress?.call(
                 (0.1 + 0.85 * received / expected).clamp(0.0, 0.95),
@@ -122,7 +129,9 @@ class AudioFileCache {
           !await isValidAudio(partial)) {
         throw const FormatException('Incomplete or invalid audio download');
       }
+      await reservation?.adjust(received);
       final completed = await partial.rename(file.path);
+      await reservation?.commit(completed);
       onProgress?.call(1);
       return completed;
     } finally {

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 
 import '../models/video_result.dart';
+import '../services/personal_library.dart';
+import '../services/playback_coordinator.dart';
 import '../theme/mouzika_tokens.dart';
 
 /// A compact, overflow-safe search result card.
@@ -128,6 +130,75 @@ class _SearchResultItemState extends State<SearchResultItem>
                           const SizedBox(width: MouzikaTokens.space3),
                           Expanded(child: _buildInfo(theme)),
                           const SizedBox(width: MouzikaTokens.space2),
+                          ValueListenableBuilder<int>(
+                            valueListenable: PersonalLibrary.instance.revision,
+                            builder:
+                                (context, _, __) => IconButton(
+                                  tooltip:
+                                      PersonalLibrary.instance.isLiked(
+                                            widget.video.videoId,
+                                          )
+                                          ? 'Unlike ${widget.video.title}'
+                                          : 'Like ${widget.video.title}',
+                                  icon: Icon(
+                                    PersonalLibrary.instance.isLiked(
+                                          widget.video.videoId,
+                                        )
+                                        ? Icons.favorite
+                                        : Icons.favorite_border,
+                                    color: primary,
+                                  ),
+                                  onPressed: () async {
+                                    try {
+                                      await PersonalLibrary.instance.toggleLike(
+                                        widget.video,
+                                      );
+                                    } catch (_) {
+                                      if (context.mounted)
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'Could not save like. Try again.',
+                                            ),
+                                          ),
+                                        );
+                                    }
+                                  },
+                                ),
+                          ),
+                          PopupMenuButton<String>(
+                            tooltip: 'Queue actions',
+                            itemBuilder:
+                                (_) => const [
+                                  PopupMenuItem(
+                                    value: 'next',
+                                    child: Text('Play next'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'later',
+                                    child: Text('Add to queue'),
+                                  ),
+                                ],
+                            onSelected: (action) async {
+                              try {
+                                await PlaybackCoordinator().enqueue(
+                                  widget.video,
+                                  playNext: action == 'next',
+                                );
+                              } catch (_) {
+                                if (context.mounted)
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Could not add to queue. Try again.',
+                                      ),
+                                    ),
+                                  );
+                              }
+                            },
+                          ),
                           _buildActions(theme, primary),
                         ],
                       ),

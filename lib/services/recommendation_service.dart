@@ -30,6 +30,7 @@ class RecommendationService {
 
   /// Cache TTL — 1 hour
   static const Duration _cacheTTL = Duration(hours: 12);
+  Future<List<VideoResult>>? _inFlight;
 
   static const _tunisianDiscovery = [
     'Balti Tunisian songs',
@@ -101,6 +102,20 @@ class RecommendationService {
   Future<List<VideoResult>> getRecommendations({
     bool forceRefresh = false,
   }) async {
+    final inFlight = _inFlight;
+    if (inFlight != null) return inFlight;
+    final request = _loadRecommendations(forceRefresh: forceRefresh);
+    _inFlight = request;
+    try {
+      return await request;
+    } finally {
+      if (identical(_inFlight, request)) _inFlight = null;
+    }
+  }
+
+  Future<List<VideoResult>> _loadRecommendations({
+    required bool forceRefresh,
+  }) async {
     // Check cache first
     if (!forceRefresh) {
       final cached = await _getCachedRecommendations();
@@ -108,13 +123,20 @@ class RecommendationService {
     }
 
     // Generate fresh recommendations
-    final recommendations = await _generateRecommendations();
+    List<VideoResult> recommendations;
+    try {
+      recommendations = await _generateRecommendations();
+    } catch (_) {
+      return await _getCachedRecommendations(allowStale: true) ?? [];
+    }
 
     // Preserve last useful picks when a refresh fails; retry later.
     if (recommendations.isNotEmpty)
       await _cacheRecommendations(recommendations);
 
-    return recommendations;
+    return recommendations.isNotEmpty
+        ? recommendations
+        : await _getCachedRecommendations(allowStale: true) ?? [];
   }
 
   /// Clear the recommendation cache (useful after downloading new songs).
@@ -133,8 +155,7 @@ class RecommendationService {
     final queries = await _buildSearchQueries();
     if (queries.isEmpty) return [];
 
-    final List<VideoResult> allResults = [];
-    final Set<String> seenIds = {};
+    final buckets = <List<VideoResult>>[];
 
     // Get IDs of already-downloaded tracks to exclude
     final downloadedIds = _getDownloadedVideoIds();
@@ -142,26 +163,39 @@ class RecommendationService {
     // Fetch results for each query (limit to 3 queries to avoid spam)
     final selectedQueries = queries.take(3).toList();
 
-    for (final query in selectedQueries) {
+    Future<List<VideoResult>> search(String query) async {
       try {
         final results = await ApiService.searchVideos(query);
-        for (final result in results) {
-          // Deduplicate and exclude already-downloaded
-          if (!seenIds.contains(result.videoId) &&
-              !downloadedIds.contains(result.videoId)) {
-            seenIds.add(result.videoId);
-            allResults.add(result);
-          }
-        }
+        return results
+            .where((result) => !downloadedIds.contains(result.videoId))
+            .toList();
       } catch (_) {
         // Silently skip failed queries — we may still have results from others
-        continue;
+        return [];
       }
     }
 
-    // Shuffle and limit to 15 recommendations
-    // Keep a stable order within a day so opening the app feels familiar.
-    return allResults.take(15).toList();
+    for (var index = 0; index < selectedQueries.length; index += 2) {
+      buckets.addAll(
+        await Future.wait(selectedQueries.skip(index).take(2).map(search)),
+      );
+    }
+
+    // Round-robin results so the first query cannot consume every slot.
+    final balanced = <VideoResult>[];
+    final balancedIds = <String>{};
+    for (var offset = 0; balanced.length < 15; offset++) {
+      var found = false;
+      for (final bucket in buckets) {
+        if (offset >= bucket.length) continue;
+        found = true;
+        final item = bucket[offset];
+        if (balancedIds.add(item.videoId)) balanced.add(item);
+        if (balanced.length == 15) break;
+      }
+      if (!found) break;
+    }
+    return balanced;
   }
 
   /// Build search queries from user's music profile.
@@ -368,7 +402,9 @@ class RecommendationService {
   /*  Caching                                                           */
   /* ------------------------------------------------------------------ */
 
-  Future<List<VideoResult>?> _getCachedRecommendations() async {
+  Future<List<VideoResult>?> _getCachedRecommendations({
+    bool allowStale = false,
+  }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final cacheTimeStr = prefs.getString(_cacheTimeKey);
@@ -377,7 +413,8 @@ class RecommendationService {
         return null;
 
       final cacheTime = DateTime.parse(cacheTimeStr);
-      if (DateTime.now().difference(cacheTime) > _cacheTTL) return null;
+      if (!allowStale && DateTime.now().difference(cacheTime) > _cacheTTL)
+        return null;
 
       final cacheJson = prefs.getString(_cacheKey);
       if (cacheJson == null) return null;

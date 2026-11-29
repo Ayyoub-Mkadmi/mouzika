@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/track.dart';
 import '../models/video_result.dart';
 import 'audio_file_cache.dart';
+import 'audio_storage_manager.dart';
 import 'audio_player_manager.dart';
 
 class ListeningHistory {
@@ -33,18 +34,6 @@ class ListeningHistory {
       );
   static bool _validId(String id) =>
       RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(id);
-  String? _activeId() {
-    final tag =
-        AudioPlayerManager().audioPlayer.sequenceState.currentSource?.tag;
-    if (tag is! MediaItem) return null;
-    try {
-      final id = tag.id;
-      return _validId(id) ? id : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
   Future<T> _serial<T>(Future<T> Function() action) {
     final result = _tail.then((_) => action());
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
@@ -56,7 +45,7 @@ class ListeningHistory {
     final player = AudioPlayerManager().audioPlayer;
     _indexSub ??= player.currentIndexStream.listen((_) => _recordCurrent());
     _sequenceSub ??= player.sequenceStateStream.listen((_) => _recordCurrent());
-    await _serial(_reconcile);
+    await _serial(() => _reconcile(startup: true));
   }
 
   void _recordCurrent() {
@@ -161,12 +150,24 @@ class ListeningHistory {
         await dir.create(recursive: true);
         final target = File('${dir.path}/$id.m4a');
         if (completed.path != target.path) {
+          if (await AudioFileCache.isValidAudio(target)) return;
+          final storage = await AudioStorageManager.instance;
+          final reservation = await storage.reserve(
+            id,
+            await completed.length(),
+          );
           final partial = File('${target.path}.part');
           try {
             await completed.copy(partial.path);
+            if (!await AudioFileCache.isValidAudio(partial)) {
+              throw const FormatException('Retained audio is incomplete');
+            }
+            await reservation.adjust(await partial.length());
             if (await target.exists()) await target.delete();
             await partial.rename(target.path);
+            await reservation.commit(target);
           } finally {
+            await reservation.release();
             if (await partial.exists()) await partial.delete();
           }
         }
@@ -195,38 +196,8 @@ class ListeningHistory {
     return await AudioFileCache.isValidAudio(cache) ? cache : null;
   }
 
-  Future<void> _reconcile() async {
-    final dir = await _dir();
-    if (!await dir.exists()) return;
-    final rows = await entries();
-    final active = _activeId();
-    final files =
-        await dir
-            .list(followLinks: false)
-            .where((e) => e is File && e.path.endsWith('.m4a'))
-            .cast<File>()
-            .toList();
-    final rank = {for (var i = 0; i < rows.length; i++) rows[i].videoId: i};
-    final size = <String, int>{};
-    var total = 0;
-    for (final file in files) {
-      final bytes = await file.length();
-      size[file.path] = bytes;
-      total += bytes;
-    }
-    files.sort((a, b) {
-      final ai = a.uri.pathSegments.last.replaceFirst(RegExp(r'\.m4a$'), '');
-      final bi = b.uri.pathSegments.last.replaceFirst(RegExp(r'\.m4a$'), '');
-      return (rank[bi] ?? 999999).compareTo(rank[ai] ?? 999999);
-    });
-    for (final file in files) {
-      if (total <= maxBytes) break;
-      final id = file.uri.pathSegments.last.replaceFirst(RegExp(r'\.m4a$'), '');
-      if (id == active || _pending.contains(id)) continue;
-      final bytes = size[file.path] ?? 0;
-      await file.delete();
-      total -= bytes;
-    }
+  Future<void> _reconcile({bool startup = false}) async {
+    await (await AudioStorageManager.instance).reconcile(startup: startup);
     revision.value++;
   }
 }

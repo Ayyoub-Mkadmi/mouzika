@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:mouzika/services/audio_player_manager.dart';
 import 'package:mouzika/services/auto_play_service.dart';
+import 'package:mouzika/services/playback_coordinator.dart';
 import 'package:mouzika/services/stream_loading_state.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -262,9 +263,9 @@ class _MiniPlayerWidgetState extends State<MiniPlayerWidget> {
                             ),
                     onPressed: () {
                       if (playing) {
-                        _audioPlayer.pause();
+                        PlaybackCoordinator().pause();
                       } else {
-                        _audioPlayer.play();
+                        PlaybackCoordinator().play();
                       }
                     },
                   );

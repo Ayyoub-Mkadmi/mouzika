@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,12 +12,12 @@ import 'package:mouzika/services/api_service.dart';
 import 'package:mouzika/services/auto_play_service.dart';
 import 'package:mouzika/services/downloader.dart';
 import 'package:mouzika/services/recommendation_service.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../widgets/search_bar_widget.dart';
 import '../widgets/search_result_item.dart';
 import '../widgets/recently_played_section.dart';
 import '../widgets/playlists_section.dart';
+import '../services/playlist_repository.dart';
 import '../widgets/search_state_widgets.dart';
 import '../widgets/recommendations_section.dart';
 import 'api_key_settings_screen.dart';
@@ -143,19 +142,10 @@ class _SearchScreenState extends State<SearchScreen>
 
   Future<void> _loadPlaylists() async {
     if (!mounted) return;
-    final prefs = await SharedPreferences.getInstance();
-    final playlistData = prefs.getStringList('playlists') ?? [];
+    final playlists = await PlaylistRepository.instance.load();
     setState(() {
-      _playlists =
-          playlistData.map((e) => Playlist.fromJson(json.decode(e))).toList();
+      _playlists = playlists;
     });
-  }
-
-  Future<void> _savePlaylists() async {
-    final prefs = await SharedPreferences.getInstance();
-    final playlistData =
-        _playlists.map((p) => json.encode(p.toJson())).toList();
-    await prefs.setStringList('playlists', playlistData);
   }
 
   @override

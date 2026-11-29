@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:just_audio/just_audio.dart';
+import '../services/playback_coordinator.dart';
 import 'package:mouzika/services/audio_player_manager.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:audio_service/audio_service.dart'; // Needed for MediaItem
@@ -266,6 +267,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 
   void _showCurrentPlaylist(bool isDark) {
+    if (PlaybackCoordinator().hasActiveSession) {
+      _showRemoteQueue();
+      return;
+    }
     final sourceType = AudioPlayerManager().currentSourceType;
     if (sourceType != SourceType.localPlaylist) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -362,7 +367,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     onTap: () {
                       _audioPlayer.seek(Duration.zero, index: index);
                       if (!_audioPlayer.playing) {
-                        _audioPlayer.play();
+                        PlaybackCoordinator().play();
                       }
                       Navigator.pop(context);
                     },
@@ -373,6 +378,156 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           ],
         );
       },
+    );
+  }
+
+  void _showRemoteQueue() {
+    final coordinator = PlaybackCoordinator();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder:
+          (context) => SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * 0.7,
+              child: Column(
+                children: [
+                  ListTile(
+                    title: const Text('Up next'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ValueListenableBuilder<bool>(
+                          valueListenable: coordinator.shuffleEnabled,
+                          builder:
+                              (context, enabled, _) => IconButton(
+                                tooltip: enabled ? 'Shuffle on' : 'Shuffle off',
+                                icon: Icon(
+                                  Icons.shuffle,
+                                  color:
+                                      enabled
+                                          ? Theme.of(
+                                            context,
+                                          ).colorScheme.primary
+                                          : null,
+                                ),
+                                onPressed: coordinator.toggleShuffle,
+                              ),
+                        ),
+                        ValueListenableBuilder<LoopMode>(
+                          valueListenable: coordinator.repeatMode,
+                          builder:
+                              (context, mode, _) => IconButton(
+                                tooltip: 'Repeat ${mode.name}',
+                                icon: Icon(
+                                  mode == LoopMode.one
+                                      ? Icons.repeat_one
+                                      : Icons.repeat,
+                                  color:
+                                      mode == LoopMode.off
+                                          ? null
+                                          : Theme.of(
+                                            context,
+                                          ).colorScheme.primary,
+                                ),
+                                onPressed: coordinator.cycleRepeat,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ValueListenableBuilder<String?>(
+                    valueListenable: coordinator.playbackError,
+                    builder:
+                        (context, error, _) =>
+                            error == null
+                                ? const SizedBox.shrink()
+                                : ListTile(
+                                  title: Text(error),
+                                  trailing: Wrap(
+                                    children: [
+                                      TextButton(
+                                        onPressed: () async {
+                                          try {
+                                            await coordinator.retryCurrent();
+                                          } catch (_) {
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                const SnackBar(
+                                                  content: Text(
+                                                    'Retry failed.',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          }
+                                        },
+                                        child: const Text('Retry'),
+                                      ),
+                                      TextButton(
+                                        onPressed: coordinator.skipFailed,
+                                        child: const Text('Skip'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                  ),
+                  Expanded(
+                    child: ValueListenableBuilder<List<QueueEntry>>(
+                      valueListenable: coordinator.queue,
+                      builder:
+                          (context, entries, _) => ValueListenableBuilder<int>(
+                            valueListenable: coordinator.currentIndex,
+                            builder:
+                                (
+                                  context,
+                                  current,
+                                  _,
+                                ) => ReorderableListView.builder(
+                                  itemCount: entries.length,
+                                  onReorder: (oldIndex, newIndex) {
+                                    if (newIndex > oldIndex) newIndex--;
+                                    coordinator.reorder(
+                                      entries[oldIndex].id,
+                                      newIndex,
+                                    );
+                                  },
+                                  itemBuilder: (context, index) {
+                                    final entry = entries[index];
+                                    return ListTile(
+                                      key: ValueKey(entry.id),
+                                      leading: Icon(
+                                        index == current
+                                            ? Icons.graphic_eq
+                                            : Icons.music_note,
+                                      ),
+                                      title: Text(
+                                        entry.video.title,
+                                        maxLines: 1,
+                                      ),
+                                      subtitle: Text(
+                                        entry.automatic
+                                            ? 'Suggested'
+                                            : 'In your queue',
+                                      ),
+                                      trailing: IconButton(
+                                        tooltip: 'Remove from queue',
+                                        icon: const Icon(Icons.close),
+                                        onPressed:
+                                            () => coordinator.remove(entry.id),
+                                      ),
+                                    );
+                                  },
+                                ),
+                          ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
     );
   }
 
@@ -520,7 +675,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           onPressed:
               _audioPlayer.hasPrevious
                   ? () {
-                    _audioPlayer.seekToPrevious();
+                    PlaybackCoordinator().previous();
                     HapticFeedback.mediumImpact();
                   }
                   : null,
@@ -553,9 +708,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                       ? null
                       : () {
                         if (playing) {
-                          _audioPlayer.pause();
+                          PlaybackCoordinator().pause();
                         } else {
-                          _audioPlayer.play();
+                          PlaybackCoordinator().play();
                         }
                         HapticFeedback.mediumImpact();
                       },
@@ -598,7 +753,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           onPressed:
               _audioPlayer.hasNext
                   ? () {
-                    _audioPlayer.seekToNext();
+                    PlaybackCoordinator().next();
                     HapticFeedback.mediumImpact();
                   }
                   : null,
@@ -638,7 +793,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           onPressed:
               _audioPlayer.hasPrevious
                   ? () {
-                    _audioPlayer.seekToPrevious();
+                    PlaybackCoordinator().previous();
                     HapticFeedback.mediumImpact();
                   }
                   : null,
@@ -670,9 +825,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                       ? null
                       : () {
                         if (playing) {
-                          _audioPlayer.pause();
+                          PlaybackCoordinator().pause();
                         } else {
-                          _audioPlayer.play();
+                          PlaybackCoordinator().play();
                         }
                         HapticFeedback.mediumImpact();
                       },
@@ -714,7 +869,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           onPressed:
               _audioPlayer.hasNext
                   ? () {
-                    _audioPlayer.seekToNext();
+                    PlaybackCoordinator().next();
                     HapticFeedback.mediumImpact();
                   }
                   : null,

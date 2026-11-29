@@ -10,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'theme/mouzika_theme.dart';
 import 'services/listening_history.dart';
+import 'services/personal_library.dart';
+import 'services/playback_coordinator.dart';
 
 Future<void> main() async {
   // Make main async
@@ -35,6 +37,8 @@ Future<void> main() async {
   Hive.registerAdapter(TrackAdapter());
   await Hive.openBox<Track>('tracks');
   await ListeningHistory.instance.initialize();
+  await PersonalLibrary.instance.likedTracks();
+  await PlaybackCoordinator().restoreQueue();
 
   runApp(
     MultiProvider(

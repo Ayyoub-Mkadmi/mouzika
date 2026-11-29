@@ -13,6 +13,7 @@ import '../widgets/mini_player_widget.dart';
 import 'package:mouzika/services/audio_player_manager.dart';
 import 'package:mouzika/services/stream_loading_state.dart';
 import 'package:just_audio/just_audio.dart';
+import '../services/playback_coordinator.dart';
 
 import '../widgets/panel_state_provider.dart';
 
@@ -130,6 +131,29 @@ class _HomeNavigationState extends State<HomeNavigation>
       ),
       centerTitle: true,
       actions: [
+        ValueListenableBuilder<List<QueueEntry>>(
+          valueListenable: PlaybackCoordinator().restorableQueue,
+          builder:
+              (context, entries, _) =>
+                  entries.isEmpty
+                      ? const SizedBox.shrink()
+                      : IconButton(
+                        tooltip: 'Resume queue',
+                        icon: const Icon(Icons.playlist_play),
+                        onPressed: () async {
+                          try {
+                            await PlaybackCoordinator().resumeRestoredQueue();
+                          } catch (_) {
+                            if (context.mounted)
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Could not resume the queue.'),
+                                ),
+                              );
+                          }
+                        },
+                      ),
+        ),
         IconButton(
           tooltip: isDark ? 'Switch to light theme' : 'Switch to dark theme',
           icon: Icon(

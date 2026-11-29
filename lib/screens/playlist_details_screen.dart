@@ -1,4 +1,5 @@
 import '../services/playback_actions.dart';
+import 'dart:math';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,15 +8,18 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:hive_flutter/hive_flutter.dart'; // Import Hive
 import 'package:mouzika/models/track.dart'; // Import Track model
 import 'package:mouzika/screens/song_picker_screen.dart';
-import 'package:path/path.dart' as p;
 import '../models/playlist.dart';
+import '../models/track_id.dart';
+import '../services/playlist_repository.dart';
+import '../models/video_result.dart';
+import '../services/personal_library.dart';
 import '../theme/mouzika_tokens.dart';
 import '../widgets/design_system/mouzika_button.dart';
 import '../widgets/design_system/track_artwork.dart';
 
 class PlaylistDetailScreen extends StatefulWidget {
   final Playlist playlist;
-  final Function(Playlist) onPlaylistUpdated;
+  final Future<Playlist> Function(Playlist) onPlaylistUpdated;
 
   const PlaylistDetailScreen({
     super.key,
@@ -38,7 +42,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
   @override
   void initState() {
     super.initState();
-    _playlist = widget.playlist; // Initial assignment
+    _playlist = widget.playlist.copyWith();
     _trackBox = Hive.box<Track>('tracks'); // Open track box
     _animationController = AnimationController(
       vsync: this,
@@ -63,26 +67,8 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
 
   // New function to filter playlist songs based on file existence
   Future<void> _filterPlaylistSongs() async {
-    final originalPaths = List<String>.from(_playlist.songs);
-    final validSongPaths = <String>[];
-    bool changed = false;
-
-    for (final path in originalPaths) {
-      final file = File(path);
-      if (await file.exists()) {
-        validSongPaths.add(path);
-      } else {
-        changed = true; // Mark that a change occurred
-      }
-    }
-
-    // If any songs were removed because the file didn't exist
-    if (changed && mounted) {
-      setState(() {
-        _playlist.songs = validSongPaths;
-      });
-      widget.onPlaylistUpdated(_playlist); // Persist the filtered list
-    }
+    // Missing files are recoverable references. Never silently delete them
+    // merely because a removable volume or download is temporarily absent.
   }
 
   @override
@@ -91,16 +77,40 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
     super.dispose();
   }
 
+  Future<void> _saveFailure(Object error, String fallback) async {
+    if (error is PlaylistConflictException) {
+      final latest = await PlaylistRepository.instance.load();
+      final matches = latest.where((item) => item.id == _playlist.id);
+      if (matches.isNotEmpty && mounted) {
+        setState(() => _playlist = matches.first);
+      }
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          error is PlaylistConflictException
+              ? 'Playlist changed elsewhere. Latest version loaded; retry your edit.'
+              : fallback,
+        ),
+      ),
+    );
+  }
+
   // FIXED: Updated function to only remove song from playlist, not delete from library
   Future<void> _removeSong(int index) async {
     if (index < 0 || index >= _playlist.songs.length) return; // Bounds check
 
     // Only remove the song from the playlist's songs list
-    if (mounted) {
-      setState(() {
-        _playlist.songs.removeAt(index);
-      });
-      widget.onPlaylistUpdated(_playlist); // Notify parent of playlist update
+    final next = List<String>.from(_playlist.songs)..removeAt(index);
+    try {
+      final saved = await widget.onPlaylistUpdated(
+        _playlist.copyWith(songs: next),
+      );
+      if (mounted) setState(() => _playlist = saved);
+    } catch (error) {
+      await _saveFailure(error, 'Could not save playlist change.');
+      return;
     }
 
     // Show confirmation
@@ -130,16 +140,26 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
 
     if (selected != null && selected.isNotEmpty) {
       bool addedNew = false;
-      setState(() {
+      final next = List<String>.from(_playlist.songs);
+      {
         for (var path in selected) {
-          if (!_playlist.songs.contains(path)) {
-            _playlist.songs.add(path);
+          final ref = TrackId.fromLegacy(path, _trackBox.values)?.value ?? path;
+          if (!next.contains(ref)) {
+            next.add(ref);
             addedNew = true;
           }
         }
-      });
+      }
       if (addedNew) {
-        widget.onPlaylistUpdated(_playlist);
+        try {
+          final saved = await widget.onPlaylistUpdated(
+            _playlist.copyWith(songs: next),
+          );
+          if (mounted) setState(() => _playlist = saved);
+        } catch (error) {
+          await _saveFailure(error, 'Could not add songs. Try again.');
+          return;
+        }
       }
 
       // Show confirmation
@@ -165,12 +185,14 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
     // Filter list again just before playing to ensure files exist
     final playableFiles =
         _playlist.songs
-            .map((path) => File(path))
+            .map((ref) => TrackId.localPath(ref))
+            .whereType<String>()
+            .map(File.new)
             .where((file) => file.existsSync())
             .toList();
 
     // Find the new index in the filtered list
-    final currentPath = _playlist.songs[index];
+    final currentPath = TrackId.localPath(_playlist.songs[index]);
     final playableIndex = playableFiles.indexWhere(
       (file) => file.path == currentPath,
     );
@@ -204,7 +226,9 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
     // Filter list again just before playing to ensure files exist
     final playableFiles =
         _playlist.songs
-            .map((path) => File(path))
+            .map((ref) => TrackId.localPath(ref))
+            .whereType<String>()
+            .map(File.new)
             .where((file) => file.existsSync())
             .toList();
 
@@ -229,9 +253,129 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
     }
   }
 
+  Future<void> _playShuffled() async {
+    final files =
+        _playlist.songs
+            .map(TrackId.localPath)
+            .whereType<String>()
+            .map(File.new)
+            .where((file) => file.existsSync())
+            .toList()
+          ..shuffle(Random());
+    if (files.isNotEmpty) await playLocalTracks(context, files);
+  }
+
+  Future<void> _moveSong(int from, int to) async {
+    if (to < 0 || to >= _playlist.songs.length) return;
+    final next = List<String>.from(_playlist.songs);
+    final song = next.removeAt(from);
+    next.insert(to, song);
+    try {
+      final saved = await widget.onPlaylistUpdated(
+        _playlist.copyWith(songs: next),
+      );
+      if (mounted) setState(() => _playlist = saved);
+    } catch (error) {
+      await _saveFailure(error, 'Could not reorder playlist.');
+    }
+  }
+
+  Future<void> _editMetadata() async {
+    final name = TextEditingController(text: _playlist.name);
+    final description = TextEditingController(text: _playlist.description);
+    final result = await showDialog<(String, String)>(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            title: const Text('Edit playlist'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: name,
+                  decoration: const InputDecoration(labelText: 'Name'),
+                ),
+                TextField(
+                  controller: description,
+                  decoration: const InputDecoration(labelText: 'Description'),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () {
+                  if (name.text.trim().isNotEmpty)
+                    Navigator.pop(context, (
+                      name.text.trim(),
+                      description.text.trim(),
+                    ));
+                },
+                child: const Text('Save'),
+              ),
+            ],
+          ),
+    );
+    if (result != null) {
+      try {
+        final next = _playlist.copyWith(
+          name: result.$1,
+          description: result.$2,
+        );
+        final saved = await widget.onPlaylistUpdated(next);
+        if (mounted) setState(() => _playlist = saved);
+      } catch (error) {
+        await _saveFailure(error, 'Could not save playlist details.');
+      }
+    }
+    name.dispose();
+    description.dispose();
+  }
+
+  Future<void> _chooseArtwork() async {
+    final ref = await showDialog<String>(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            title: const Text('Choose playlist cover'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final song in _playlist.songs)
+                    ListTile(
+                      title: Text(
+                        TrackId.downloadedTrack(song)?.title ?? song,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () => Navigator.pop(context, song),
+                    ),
+                ],
+              ),
+            ),
+          ),
+    );
+    if (ref == null) return;
+    try {
+      final next = _playlist.copyWith(artworkRef: ref);
+      final saved = await widget.onPlaylistUpdated(next);
+      if (mounted) setState(() => _playlist = saved);
+    } catch (error) {
+      await _saveFailure(error, 'Could not save playlist cover.');
+    }
+  }
+
   String _formatFileName(String fileName) {
     // Remove .mp3 extension
-    String name = fileName.replaceFirst(RegExp(r'\.(mp3|m4a)$', caseSensitive: false), '');
+    String name = fileName.replaceFirst(
+      RegExp(r'\.(mp3|m4a)$', caseSensitive: false),
+      '',
+    );
 
     // Replace underscores with spaces
     name = name.replaceAll('_', ' ');
@@ -325,7 +469,6 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final primaryColor = theme.colorScheme.primary;
     final scaffoldBackgroundColor = theme.scaffoldBackgroundColor;
 
     return Scaffold(
@@ -342,6 +485,21 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
           ),
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.edit),
+            tooltip: 'Edit playlist',
+            onPressed: _editMetadata,
+          ),
+          IconButton(
+            icon: const Icon(Icons.image),
+            tooltip: 'Choose cover',
+            onPressed: _chooseArtwork,
+          ),
+          IconButton(
+            icon: const Icon(Icons.shuffle),
+            tooltip: 'Shuffle playlist',
+            onPressed: _playShuffled,
+          ),
           IconButton(
             icon: const Icon(Icons.add),
             onPressed: _addSongs,
@@ -373,8 +531,9 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                     if (index >= _playlist.songs.length) {
                       return const SizedBox.shrink(); // Safety check
                     }
-                    final path = _playlist.songs[index];
-                    final fileName = p.basename(path);
+                    final ref = _playlist.songs[index];
+                    final path = TrackId.localPath(ref) ?? ref;
+                    final fileName = File(path).uri.pathSegments.last;
                     final matches = _trackBox.values.where(
                       (track) => track.mp3Path == path,
                     );
@@ -386,7 +545,10 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                     // Try to find thumbnail path by replacing mp3 with jpg in the path
                     final String potentialThumbPath = path
                         .replaceAll('/mp3s/', '/thumbnails/')
-                        .replaceFirst(RegExp(r'\.(mp3|m4a)$', caseSensitive: false), '.jpg');
+                        .replaceFirst(
+                          RegExp(r'\.(mp3|m4a)$', caseSensitive: false),
+                          '.jpg',
+                        );
                     final bool hasThumb = File(potentialThumbPath).existsSync();
 
                     return AnimationConfiguration.staggeredList(
@@ -396,7 +558,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                         verticalOffset: 50.0,
                         child: FadeInAnimation(
                           child: Dismissible(
-                            key: ValueKey(path), // Unique key for each item
+                            key: ValueKey('$ref:$index'),
                             direction: DismissDirection.endToStart,
                             background: Container(
                               alignment: Alignment.centerRight,
@@ -518,13 +680,67 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                trailing: IconButton(
-                                  icon: Icon(
-                                    Icons.play_circle_fill,
-                                    color: primaryColor,
-                                    size: 36,
-                                  ),
-                                  onPressed: () => _playSong(index),
+                                trailing: PopupMenuButton<String>(
+                                  tooltip: 'Song options',
+                                  onSelected: (action) async {
+                                    if (action == 'play') _playSong(index);
+                                    if (action == 'up')
+                                      _moveSong(index, index - 1);
+                                    if (action == 'down')
+                                      _moveSong(index, index + 1);
+                                    if (action == 'like') {
+                                      final track = TrackId.downloadedTrack(
+                                        ref,
+                                      );
+                                      if (track != null) {
+                                        try {
+                                          await PersonalLibrary.instance.toggleLike(
+                                            VideoResult(
+                                              videoId: track.videoId,
+                                              title: track.title,
+                                              thumbnailUrl:
+                                                  'https://i.ytimg.com/vi/${track.videoId}/mqdefault.jpg',
+                                              duration: track.duration,
+                                            ),
+                                          );
+                                        } catch (_) {
+                                          if (mounted)
+                                            ScaffoldMessenger.of(
+                                              context,
+                                            ).showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                  'Could not update likes.',
+                                                ),
+                                              ),
+                                            );
+                                        }
+                                      }
+                                    }
+                                  },
+                                  itemBuilder:
+                                      (_) => [
+                                        const PopupMenuItem(
+                                          value: 'play',
+                                          child: Text('Play'),
+                                        ),
+                                        if (TrackId.downloadedTrack(ref) !=
+                                            null)
+                                          const PopupMenuItem(
+                                            value: 'like',
+                                            child: Text('Like / unlike'),
+                                          ),
+                                        if (index > 0)
+                                          const PopupMenuItem(
+                                            value: 'up',
+                                            child: Text('Move up'),
+                                          ),
+                                        if (index < _playlist.songs.length - 1)
+                                          const PopupMenuItem(
+                                            value: 'down',
+                                            child: Text('Move down'),
+                                          ),
+                                      ],
                                 ),
                                 onTap: () => _playSong(index),
                               ),

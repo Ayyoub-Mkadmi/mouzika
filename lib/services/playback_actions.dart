@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'audio_player_manager.dart';
+import 'playback_coordinator.dart';
 
 Future<void> playLocalTracks(
   BuildContext context,
@@ -8,11 +8,7 @@ Future<void> playLocalTracks(
   int initialIndex = 0,
 }) async {
   try {
-    await AudioPlayerManager().setPlaylist(
-      files,
-      initialIndex: initialIndex,
-      playWhenReady: true,
-    );
+    await PlaybackCoordinator().startFiles(files, initialIndex: initialIndex);
   } catch (_) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(

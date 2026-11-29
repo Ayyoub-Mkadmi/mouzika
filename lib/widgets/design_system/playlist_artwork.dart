@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
 import '../../models/playlist.dart';
 import '../../models/track.dart';
+import '../../models/track_id.dart';
 import 'track_artwork.dart';
 
 class PlaylistArtwork extends StatelessWidget {
@@ -18,9 +19,14 @@ class PlaylistArtwork extends StatelessWidget {
   Widget build(BuildContext context) {
     if (Hive.isBoxOpen('tracks')) {
       final box = Hive.box<Track>('tracks');
-      for (final path in playlist.songs) {
+      for (final ref in [
+        if (playlist.artworkRef != null) playlist.artworkRef!,
+        ...playlist.songs,
+      ]) {
         for (final track in box.values) {
-          if (track.mp3Path != path) continue;
+          if (track.mp3Path != ref &&
+              TrackId.youtube(track.videoId).value != ref)
+            continue;
           if (track.thumbPath.isNotEmpty &&
               File(track.thumbPath).existsSync()) {
             return TrackArtwork(localPath: track.thumbPath, size: size);

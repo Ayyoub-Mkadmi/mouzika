@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:mouzika/models/playlist.dart';
 import 'package:mouzika/models/track.dart';
+import 'package:mouzika/models/track_id.dart';
 import 'package:mouzika/screens/playlist_details_screen.dart';
+import 'package:mouzika/services/playlist_repository.dart';
 import 'design_system/mouzika_section_heading.dart';
 import 'design_system/track_artwork.dart';
 import 'design_system/playlist_artwork.dart';
@@ -29,7 +31,9 @@ class PlaylistsSection extends StatelessWidget {
     if (playlist.songs.isNotEmpty) {
       for (final songPath in playlist.songs) {
         final track = tracks.firstWhere(
-          (t) => t.mp3Path == songPath,
+          (t) =>
+              t.mp3Path == songPath ||
+              TrackId.youtube(t.videoId).value == songPath,
           orElse:
               () => Track(
                 videoId: '',
@@ -89,8 +93,12 @@ class PlaylistsSection extends StatelessWidget {
                                 builder:
                                     (context) => PlaylistDetailScreen(
                                       playlist: playlist,
-                                      onPlaylistUpdated: (updated) {
-                                        // Handle playlist update if needed
+                                      onPlaylistUpdated: (updated) async {
+                                        final saved = await PlaylistRepository
+                                            .instance
+                                            .put(updated);
+                                        onRefreshPlaylists();
+                                        return saved;
                                       },
                                     ),
                               ),

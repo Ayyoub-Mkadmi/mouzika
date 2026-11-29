@@ -1,10 +1,9 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:mouzika/screens/playlist_details_screen.dart'; // Assuming correct path
-import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart'; // Assuming correct path
+import '../services/playlist_repository.dart';
 import '../theme/mouzika_tokens.dart';
 import '../widgets/design_system/mouzika_button.dart';
 import '../widgets/design_system/playlist_artwork.dart';
@@ -48,21 +47,12 @@ class _PlaylistScreenState extends State<PlaylistScreen>
       _isLoading = true;
     });
 
-    final prefs = await SharedPreferences.getInstance();
-    final playlistData = prefs.getStringList('playlists') ?? [];
+    final playlists = await PlaylistRepository.instance.load();
 
     setState(() {
-      _playlists =
-          playlistData.map((e) => Playlist.fromJson(json.decode(e))).toList();
+      _playlists = playlists;
       _isLoading = false;
     });
-  }
-
-  Future<void> _savePlaylists() async {
-    final prefs = await SharedPreferences.getInstance();
-    final playlistData =
-        _playlists.map((p) => json.encode(p.toJson())).toList();
-    await prefs.setStringList('playlists', playlistData);
   }
 
   void _createPlaylist() async {
@@ -104,13 +94,24 @@ class _PlaylistScreenState extends State<PlaylistScreen>
               ),
               MouzikaButton(
                 label: 'Create',
-                onPressed: () {
+                onPressed: () async {
                   if (!formKey.currentState!.validate()) return;
                   final name = nameController.text.trim();
-                  setState(() {
-                    _playlists.add(Playlist(name: name, songs: []));
-                  });
-                  _savePlaylists();
+                  final created = Playlist(name: name, songs: []);
+                  Playlist saved;
+                  try {
+                    saved = await PlaylistRepository.instance.put(created);
+                  } catch (_) {
+                    if (mounted)
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Could not save playlist. Try again.'),
+                        ),
+                      );
+                    return;
+                  }
+                  if (!mounted) return;
+                  setState(() => _playlists = [..._playlists, saved]);
                   HapticFeedback.mediumImpact();
                   Navigator.pop(dialogContext);
                 },
@@ -128,11 +129,10 @@ class _PlaylistScreenState extends State<PlaylistScreen>
         builder:
             (_) => PlaylistDetailScreen(
               playlist: playlist,
-              onPlaylistUpdated: (updated) {
-                setState(() {
-                  _playlists[index] = updated;
-                });
-                _savePlaylists();
+              onPlaylistUpdated: (updated) async {
+                final saved = await PlaylistRepository.instance.put(updated);
+                if (mounted) setState(() => _playlists[index] = saved);
+                return saved;
               },
             ),
       ),
@@ -174,9 +174,26 @@ class _PlaylistScreenState extends State<PlaylistScreen>
               MouzikaButton(
                 label: 'Delete playlist',
                 variant: MouzikaButtonVariant.destructive,
-                onPressed: () {
+                onPressed: () async {
+                  final deleted = _playlists[index];
+                  try {
+                    await PlaylistRepository.instance.remove(
+                      deleted.id,
+                      expectedVersion: deleted.version,
+                    );
+                  } catch (_) {
+                    if (mounted)
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Could not delete playlist. Try again.',
+                          ),
+                        ),
+                      );
+                    return;
+                  }
+                  if (!mounted) return;
                   setState(() => _playlists.removeAt(index));
-                  _savePlaylists();
                   HapticFeedback.mediumImpact();
                   Navigator.pop(context, true);
                 },

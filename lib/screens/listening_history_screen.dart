@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../models/video_result.dart';
 import '../services/listening_history.dart';
 import '../services/auto_play_service.dart';
+import '../services/personal_library.dart';
 import '../theme/mouzika_tokens.dart';
 import '../widgets/design_system/mouzika_section_heading.dart';
 import '../widgets/design_system/track_artwork.dart';
@@ -129,7 +130,43 @@ class _ListeningHistoryScreenState extends State<ListeningHistoryScreen> {
                 trailing:
                     loading == songs[index].videoId
                         ? const Icon(Icons.graphic_eq_rounded)
-                        : const Icon(Icons.play_arrow_rounded),
+                        : ValueListenableBuilder<int>(
+                          valueListenable: PersonalLibrary.instance.revision,
+                          builder:
+                              (context, _, __) => IconButton(
+                                tooltip:
+                                    PersonalLibrary.instance.isLiked(
+                                          songs[index].videoId,
+                                        )
+                                        ? 'Unlike'
+                                        : 'Like',
+                                icon: Icon(
+                                  PersonalLibrary.instance.isLiked(
+                                        songs[index].videoId,
+                                      )
+                                      ? Icons.favorite
+                                      : Icons.favorite_border,
+                                ),
+                                onPressed: () async {
+                                  try {
+                                    await PersonalLibrary.instance.toggleLike(
+                                      songs[index],
+                                    );
+                                  } catch (_) {
+                                    if (context.mounted)
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Could not update likes.',
+                                          ),
+                                        ),
+                                      );
+                                  }
+                                },
+                              ),
+                        ),
               ),
             ),
           ),

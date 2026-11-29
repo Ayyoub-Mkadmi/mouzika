@@ -1,16 +1,19 @@
 import '../services/playback_actions.dart';
 import 'dart:io';
-import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hive/hive.dart'; // Import Hive
 import '../models/playlist.dart'; // Assuming correct path
+import '../models/track_id.dart';
+import '../services/playlist_repository.dart';
 import '../models/track.dart'; // Import Track model
+import '../models/video_result.dart';
+import '../services/personal_library.dart';
+import '../services/auto_play_service.dart';
 import '../theme/mouzika_tokens.dart';
 import '../widgets/design_system/track_artwork.dart';
 
@@ -26,6 +29,9 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
   List<File> _mp3Files = [];
   List<Playlist> _playlists = [];
   bool _isLoading = true;
+  bool _showLiked = false;
+  String _libraryQuery = '';
+  bool _sortAlphabetically = false;
   late AnimationController _animationController;
   late Box<Track> _trackBox; // Hive box for tracks
   StreamSubscription<BoxEvent>? _tracksSubscription;
@@ -118,17 +124,10 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
   }
 
   Future<void> _loadPlaylists() async {
-    final prefs = await SharedPreferences.getInstance();
-    final data = prefs.getStringList('playlists') ?? [];
+    final playlists = await PlaylistRepository.instance.load();
     setState(() {
-      _playlists = data.map((e) => Playlist.fromJson(json.decode(e))).toList();
+      _playlists = playlists;
     });
-  }
-
-  Future<void> _savePlaylists() async {
-    final prefs = await SharedPreferences.getInstance();
-    final data = _playlists.map((p) => json.encode(p.toJson())).toList();
-    await prefs.setStringList('playlists', data);
   }
 
   void _addToPlaylist(File file) {
@@ -236,7 +235,10 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
                 itemBuilder: (context, index) {
                   final playlist = _playlists[index];
                   // Use track.key for checking if added
-                  final alreadyAdded = playlist.songs.contains(track.key);
+                  final reference = TrackId.youtube(track.videoId).value;
+                  final alreadyAdded =
+                      playlist.songs.contains(reference) ||
+                      playlist.songs.contains(track.mp3Path);
 
                   return AnimationConfiguration.staggeredList(
                     position: index,
@@ -288,12 +290,29 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
                           onTap:
                               alreadyAdded
                                   ? null
-                                  : () {
-                                    setState(() {
-                                      // Add track.key instead of filePath
-                                      playlist.songs.add(track.key);
-                                    });
-                                    _savePlaylists();
+                                  : () async {
+                                    final next = playlist.copyWith(
+                                      songs: [...playlist.songs, reference],
+                                    );
+                                    Playlist saved;
+                                    try {
+                                      saved = await PlaylistRepository.instance
+                                          .put(next);
+                                    } catch (_) {
+                                      if (mounted)
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'Could not add song. Try again.',
+                                            ),
+                                          ),
+                                        );
+                                      return;
+                                    }
+                                    if (!mounted) return;
+                                    setState(() => _playlists[index] = saved);
                                     Navigator.pop(context);
 
                                     ScaffoldMessenger.of(context).showSnackBar(
@@ -401,6 +420,12 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
     final thumbPath = track?.thumbPath;
 
     try {
+      // Remove path-only references before deleting the file. Canonical IDs
+      // remain playable remotely and are deliberately retained.
+      await PlaylistRepository.instance.removeDownloadedLocation(
+        file.path,
+        track?.videoId,
+      );
       // 1. Delete MP3 file
       if (await file.exists()) {
         await file.delete();
@@ -422,20 +447,8 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
         print("Deleted track from Hive: key $trackKey");
       }
 
-      // 4. Remove from Playlists
-      bool playlistsUpdated = false;
-      if (trackKey != null) {
-        for (var playlist in _playlists) {
-          if (playlist.songs.contains(trackKey)) {
-            playlist.songs.remove(trackKey);
-            playlistsUpdated = true;
-          }
-        }
-        if (playlistsUpdated) {
-          await _savePlaylists();
-          print("Removed track key $trackKey from playlists");
-        }
-      }
+      // Refresh references after the repository's coordinated path cleanup.
+      await _loadPlaylists();
 
       // 5. Remove from Recently Played (if implemented)
       final recentBox = Hive.box<String>('recently_played');
@@ -640,19 +653,47 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
                           onPressed: () => _addToPlaylist(file),
                         ),
                         const SizedBox(width: 8),
-                        _buildActionButton(
-                          icon: Icons.play_arrow_rounded,
-                          color: Theme.of(context).colorScheme.primary,
-                          onPressed: () async {
-                            HapticFeedback.lightImpact();
-                            // Corrected method call
-                            await playLocalTracks(
-                              context,
-                              allFiles,
-                              initialIndex: index,
-                            );
-                          },
-                        ),
+                        track == null || track.videoId.isEmpty
+                            ? const SizedBox.shrink()
+                            : ValueListenableBuilder<int>(
+                              valueListenable:
+                                  PersonalLibrary.instance.revision,
+                              builder:
+                                  (context, _, __) => _buildActionButton(
+                                    icon:
+                                        PersonalLibrary.instance.isLiked(
+                                              track.videoId,
+                                            )
+                                            ? Icons.favorite
+                                            : Icons.favorite_border,
+                                    color:
+                                        Theme.of(context).colorScheme.primary,
+                                    onPressed: () async {
+                                      try {
+                                        await PersonalLibrary.instance.toggleLike(
+                                          VideoResult(
+                                            videoId: track.videoId,
+                                            title: track.title,
+                                            thumbnailUrl:
+                                                'https://i.ytimg.com/vi/${track.videoId}/mqdefault.jpg',
+                                            duration: track.duration,
+                                          ),
+                                        );
+                                      } catch (_) {
+                                        if (context.mounted)
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                'Could not update likes.',
+                                              ),
+                                            ),
+                                          );
+                                      }
+                                    },
+                                  ),
+                            ),
                       ],
                     ),
                   ),
@@ -782,19 +823,166 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
       return _buildLoadingState();
     }
 
-    if (_mp3Files.isEmpty) {
-      return _buildEmptyState();
+    final files =
+        _mp3Files.where((file) {
+          final title =
+              _findTrackByPath(file.path)?.title ?? file.uri.pathSegments.last;
+          return title.toLowerCase().contains(_libraryQuery.toLowerCase());
+        }).toList();
+    if (_sortAlphabetically) {
+      files.sort((a, b) {
+        final first = _findTrackByPath(a.path)?.title ?? a.path;
+        final second = _findTrackByPath(b.path)?.title ?? b.path;
+        return first.toLowerCase().compareTo(second.toLowerCase());
+      });
     }
 
-    return AnimationLimiter(
-      child: ListView.builder(
-        physics: const BouncingScrollPhysics(),
-        itemCount: _mp3Files.length,
-        itemBuilder: (context, index) {
-          final file = _mp3Files[index];
-          return _buildMusicItem(file, index, _mp3Files);
-        },
-      ),
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: TextField(
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              hintText: 'Search your library',
+            ),
+            onChanged: (value) => setState(() => _libraryQuery = value),
+          ),
+        ),
+        Row(
+          children: [
+            const SizedBox(width: 16),
+            ChoiceChip(
+              label: const Text('Downloads'),
+              selected: !_showLiked,
+              onSelected: (_) => setState(() => _showLiked = false),
+            ),
+            const SizedBox(width: 8),
+            ChoiceChip(
+              label: const Text('Liked'),
+              selected: _showLiked,
+              onSelected: (_) => setState(() => _showLiked = true),
+            ),
+            const Spacer(),
+            IconButton(
+              tooltip: 'Sort alphabetically',
+              icon: Icon(
+                _sortAlphabetically ? Icons.sort_by_alpha : Icons.sort,
+              ),
+              onPressed:
+                  () => setState(
+                    () => _sortAlphabetically = !_sortAlphabetically,
+                  ),
+            ),
+          ],
+        ),
+        Expanded(
+          child:
+              _showLiked
+                  ? ValueListenableBuilder<int>(
+                    valueListenable: PersonalLibrary.instance.revision,
+                    builder:
+                        (context, _, __) => FutureBuilder<List<VideoResult>>(
+                          future: PersonalLibrary.instance.likedTracks(),
+                          builder: (context, snapshot) {
+                            if (!snapshot.hasData)
+                              return const Center(
+                                child: CircularProgressIndicator(),
+                              );
+                            final liked =
+                                snapshot.data!
+                                    .where(
+                                      (item) =>
+                                          item.title.toLowerCase().contains(
+                                            _libraryQuery.toLowerCase(),
+                                          ),
+                                    )
+                                    .toList();
+                            if (_sortAlphabetically)
+                              liked.sort((a, b) => a.title.compareTo(b.title));
+                            if (liked.isEmpty)
+                              return const Center(
+                                child: Text('No liked songs yet'),
+                              );
+                            return ListView.builder(
+                              itemCount: liked.length,
+                              itemBuilder: (context, index) {
+                                final video = liked[index];
+                                return ListTile(
+                                  leading: SizedBox.square(
+                                    dimension: 48,
+                                    child: Image.network(
+                                      video.thumbnailUrl,
+                                      fit: BoxFit.cover,
+                                      errorBuilder:
+                                          (_, __, ___) =>
+                                              const Icon(Icons.music_note),
+                                    ),
+                                  ),
+                                  title: Text(
+                                    video.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text(video.channelTitle),
+                                  onTap: () async {
+                                    try {
+                                      await AutoPlayService().startSession(
+                                        video,
+                                      );
+                                    } catch (_) {
+                                      if (context.mounted)
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'Song unavailable. Try again.',
+                                            ),
+                                          ),
+                                        );
+                                    }
+                                  },
+                                  trailing: IconButton(
+                                    tooltip: 'Unlike',
+                                    icon: const Icon(Icons.favorite),
+                                    onPressed: () async {
+                                      try {
+                                        await PersonalLibrary.instance
+                                            .toggleLike(video);
+                                      } catch (_) {
+                                        if (context.mounted)
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                'Could not update likes.',
+                                              ),
+                                            ),
+                                          );
+                                      }
+                                    },
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                  )
+                  : files.isEmpty
+                  ? _buildEmptyState()
+                  : AnimationLimiter(
+                    child: ListView.builder(
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: files.length,
+                      itemBuilder:
+                          (context, index) =>
+                              _buildMusicItem(files[index], index, files),
+                    ),
+                  ),
+        ),
+      ],
     );
   }
 }
