@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:mouzika/models/playlist.dart';
 import 'package:mouzika/models/track.dart';
 import 'package:mouzika/screens/playlist_details_screen.dart';
+import 'design_system/mouzika_section_heading.dart';
+import 'design_system/track_artwork.dart';
+import 'design_system/playlist_artwork.dart';
 
 class PlaylistsSection extends StatelessWidget {
   final List<Playlist> playlists;
@@ -19,42 +21,10 @@ class PlaylistsSection extends StatelessWidget {
   });
 
   Widget _buildSectionTitle(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
-      child: Row(
-        children: [
-          Container(
-            width: 4,
-            height: 24,
-            decoration: BoxDecoration(
-              color:
-                  isDark
-                      ? Colors.white
-                      : Theme.of(
-                        context,
-                      ).primaryColor, // White in dark, purple in light
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            'Your Playlists',
-            style: GoogleFonts.poppins(
-              fontSize: 20,
-              fontWeight: FontWeight.w600,
-              color: isDark ? Colors.white : Colors.black87,
-            ),
-          ),
-        ],
-      ),
-    );
+    return const MouzikaSectionHeading(title: 'Your playlists');
   }
 
   Widget _buildPlaylistThumbnail(Playlist playlist, BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     // Get first valid track in playlist for thumbnail
     if (playlist.songs.isNotEmpty) {
       for (final songPath in playlist.songs) {
@@ -73,76 +43,20 @@ class PlaylistsSection extends StatelessWidget {
         if (track.thumbPath.isNotEmpty) {
           final thumbFile = File(track.thumbPath);
           if (thumbFile.existsSync()) {
-            return Container(
-              width: 120,
-              height: 120,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.2),
-                    blurRadius: 8,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: Image.file(
-                  thumbFile,
-                  width: 120,
-                  height: 120,
-                  fit: BoxFit.cover,
-                ),
-              ),
-            );
+            return TrackArtwork(localPath: track.thumbPath, size: 120);
           }
         }
       }
     }
 
-    // Fallback to default icon with gradient background
-    return Container(
-      width: 120,
-      height: 120,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors:
-              isDark
-                  ? [
-                    Colors.grey[700]!,
-                    Colors.grey[800]!,
-                  ] // Grey gradient in dark mode
-                  : [
-                    Theme.of(context).primaryColor.withOpacity(0.7),
-                    Theme.of(context).primaryColor,
-                  ], // Purple gradient in light mode
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color:
-                isDark
-                    ? Colors.grey[700]!.withOpacity(0.3)
-                    : Theme.of(context).primaryColor.withOpacity(
-                      0.3,
-                    ), // Adjusted shadow for dark mode
-            blurRadius: 8,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: const Icon(Icons.playlist_play, size: 50, color: Colors.white),
-    );
+    return PlaylistArtwork(playlist: playlist, size: 120);
   }
 
   @override
   Widget build(BuildContext context) {
     if (playlists.isEmpty) return const SizedBox.shrink();
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -188,7 +102,7 @@ class PlaylistsSection extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               _buildPlaylistThumbnail(playlist, context),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 8),
                               SizedBox(
                                 width: 120,
                                 child: Column(
@@ -198,24 +112,20 @@ class PlaylistsSection extends StatelessWidget {
                                       playlist.name,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: GoogleFonts.poppins(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w500,
-                                        color:
-                                            isDark
-                                                ? Colors.white
-                                                : Colors.black87,
-                                      ),
+                                      style: theme.textTheme.titleSmall
+                                          ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                          ),
                                     ),
                                     Text(
                                       '${playlist.songs.length} song${playlist.songs.length != 1 ? 's' : ''}',
-                                      style: GoogleFonts.poppins(
-                                        fontSize: 12,
-                                        color:
-                                            isDark
-                                                ? Colors.grey[400]
-                                                : Colors.grey[600],
-                                      ),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color:
+                                                theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                          ),
                                     ),
                                   ],
                                 ),

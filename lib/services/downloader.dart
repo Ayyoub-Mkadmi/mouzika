@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 
 import 'package:hive/hive.dart';
 import 'package:http/http.dart' as http;
@@ -10,7 +10,7 @@ import '../models/video_result.dart';
 import '../models/track.dart';
 
 class Downloader {
-  /// Downloads and stores a video as MP3.
+  /// Downloads audio in its original container without MP3 conversion.
   /// [onProgress] reports 0.0 → 1.0 across the full pipeline:
   ///   0.0–0.7  = MP3 download
   ///   0.7–0.9  = Thumbnail download
@@ -18,6 +18,7 @@ class Downloader {
   static Future<bool> downloadAndStore(
     VideoResult v, {
     void Function(double progress)? onProgress,
+    void Function(String message)? onError,
   }) async {
     try {
       onProgress?.call(0.0);
@@ -51,7 +52,9 @@ class Downloader {
 
       final existing = Hive.box<Track>('tracks').get(v.videoId);
       // Preserve existing paths referenced by playlists. Stable IDs prevent two different songs with the same title colliding.
-      final mp3Path = existing?.mp3Path ?? '${mp3Dir.path}/${v.videoId}.mp3';
+      final extension = audioFile.path.endsWith('.m4a') ? 'm4a' : 'mp3';
+      final mp3Path =
+          existing?.mp3Path ?? '${mp3Dir.path}/${v.videoId}.$extension';
       final imgPath = '${imgDir.path}/${v.videoId}.jpg';
       if (audioFile.path != mp3Path) {
         final partial = File('$mp3Path.part');
@@ -63,7 +66,11 @@ class Downloader {
         }
       }
       if (thumbBytes.isNotEmpty) {
-        await File(imgPath).writeAsBytes(thumbBytes);
+        try {
+          await File(imgPath).writeAsBytes(thumbBytes);
+        } catch (_) {
+          thumbBytes = Uint8List(0);
+        }
       }
       onProgress?.call(0.95);
 
@@ -82,6 +89,12 @@ class Downloader {
       onProgress?.call(1.0);
       return true;
     } catch (e) {
+      debugPrint('MOUZIKA_DOWNLOAD_FAILURE type=${e.runtimeType}');
+      onError?.call(
+        e is FileSystemException
+            ? 'Could not save audio. Check available storage and retry.'
+            : 'Audio could not be downloaded. Check your connection or try another song.',
+      );
       onProgress?.call(-1.0); // signal error
       return false;
     }

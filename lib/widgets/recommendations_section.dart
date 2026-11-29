@@ -5,10 +5,14 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../models/video_result.dart';
 import '../services/recommendation_service.dart';
+import '../services/api_service.dart';
+import '../theme/mouzika_tokens.dart';
+import 'design_system/mouzika_section_heading.dart';
+import 'design_system/track_artwork.dart';
 
 class RecommendationsSection extends StatefulWidget {
   final Function(VideoResult) onPlay;
-  final Function(VideoResult) onDownload;
+  final Future<void> Function(VideoResult) onDownload;
 
   const RecommendationsSection({
     super.key,
@@ -20,27 +24,28 @@ class RecommendationsSection extends StatefulWidget {
   State<RecommendationsSection> createState() => RecommendationsSectionState();
 }
 
-class RecommendationsSectionState extends State<RecommendationsSection>
-    with SingleTickerProviderStateMixin {
+class RecommendationsSectionState extends State<RecommendationsSection> {
   List<VideoResult> _recommendations = [];
+  final Set<String> _downloadingIds = {};
   bool _isLoading = true;
   bool _hasError = false;
-  late AnimationController _shimmerController;
+  String? _activeAlbum;
+  List<VideoResult> _albumTracks = [];
+  final Map<String, Future<String?>> _albumCovers = {};
 
+  Future<String?> _coverFor(String query) =>
+      _albumCovers.putIfAbsent(query, () async {
+        try {
+          final results = await ApiService.searchVideos(query);
+          return results.isEmpty ? null : results.first.thumbnailUrl;
+        } catch (_) {
+          return null;
+        }
+      });
   @override
   void initState() {
     super.initState();
-    _shimmerController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    )..repeat();
     _loadRecommendations();
-  }
-
-  @override
-  void dispose() {
-    _shimmerController.dispose();
-    super.dispose();
   }
 
   Future<void> _loadRecommendations({bool forceRefresh = false}) async {
@@ -55,8 +60,9 @@ class RecommendationsSectionState extends State<RecommendationsSection>
     });
 
     try {
-      final results = await RecommendationService()
-          .getRecommendations(forceRefresh: forceRefresh);
+      final results = await RecommendationService().getRecommendations(
+        forceRefresh: forceRefresh,
+      );
       if (!mounted) return;
       setState(() {
         // Only replace if we got results; keep old ones if API returned empty
@@ -77,112 +83,194 @@ class RecommendationsSectionState extends State<RecommendationsSection>
 
   void refresh() => _loadRecommendations(forceRefresh: true);
 
+  Future<void> _download(VideoResult video) async {
+    if (!_downloadingIds.add(video.videoId)) return;
+    setState(() {});
+    try {
+      await widget.onDownload(video);
+    } finally {
+      _downloadingIds.remove(video.videoId);
+      if (mounted) setState(() {});
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (!_isLoading && _recommendations.isEmpty && !_hasError) {
-      return const SizedBox.shrink();
-    }
-
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildHeader(isDark),
+        _buildHeader(),
         if (_isLoading)
           _buildShimmerList(isDark)
         else if (_hasError)
           _buildErrorChip(isDark)
         else
           _buildRecommendationList(isDark),
+        _buildAlbumPicks(),
       ],
     );
   }
 
-  Widget _buildHeader(bool isDark) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 28, 16, 16),
-      child: Row(
-        children: [
-          Container(
-            width: 4,
-            height: 24,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Theme.of(context).primaryColor.withOpacity(0.6),
-                  Theme.of(context).primaryColor,
-                ],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              'Recommended For You',
-              style: GoogleFonts.poppins(
-                fontSize: 20,
-                fontWeight: FontWeight.w600,
-                color: isDark ? Colors.white : Colors.black87,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
-          if (!_isLoading)
-            Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () {
-                  HapticFeedback.lightImpact();
-                  _loadRecommendations(forceRefresh: true);
-                },
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? Colors.white.withOpacity(0.08)
-                        : Theme.of(context).primaryColor.withOpacity(0.08),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.refresh_rounded,
-                        size: 16,
-                        color: isDark
-                            ? Colors.white70
-                            : Theme.of(context).primaryColor,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'Refresh',
-                        style: GoogleFonts.poppins(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: isDark
-                              ? Colors.white70
-                              : Theme.of(context).primaryColor,
+  Widget _buildHeader() {
+    return MouzikaSectionHeading(
+      title: 'Made for your mood · Tunisia',
+      actionLabel: _isLoading ? null : 'Refresh',
+      onAction:
+          _isLoading
+              ? null
+              : () {
+                HapticFeedback.lightImpact();
+                _loadRecommendations(forceRefresh: true);
+              },
+    );
+  }
+
+  Future<void> _openAlbum(String query) async {
+    setState(() {
+      _activeAlbum = query;
+      _albumTracks = [];
+    });
+    try {
+      final results = await ApiService.searchVideos(query);
+      if (mounted && _activeAlbum == query)
+        setState(() => _albumTracks = results.take(8).toList());
+    } catch (_) {
+      if (mounted && _activeAlbum == query) setState(() => _activeAlbum = null);
+    }
+  }
+
+  Widget _buildAlbumPicks() {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final picks = RecommendationService().albumSuggestions;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const MouzikaSectionHeading(title: 'Explore Tunisian sounds'),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            const spacing = MouzikaTokens.space2;
+            const horizontal = MouzikaTokens.space4;
+            final width =
+                (constraints.maxWidth - horizontal * 2 - spacing * 3) / 4;
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: horizontal),
+              child: Wrap(
+                spacing: spacing,
+                runSpacing: MouzikaTokens.space3,
+                children: [
+                  for (final pick in picks)
+                    SizedBox(
+                      width: width,
+                      child: InkWell(
+                        onTap: () => _openAlbum(pick.$2),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              width: width,
+                              height: width,
+                              decoration: BoxDecoration(
+                                color: colors.secondaryContainer,
+                                border: Border.all(
+                                  color: colors.onSurface,
+                                  width: MouzikaTokens.border,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: colors.onSurface,
+                                    offset: const Offset(2, 2),
+                                  ),
+                                ],
+                              ),
+                              child: ClipRect(
+                                child: FutureBuilder<String?>(
+                                  future: _coverFor(pick.$2),
+                                  builder:
+                                      (context, snapshot) =>
+                                          snapshot.data == null
+                                              ? Icon(
+                                                Icons.album_outlined,
+                                                color: colors.onSurface,
+                                              )
+                                              : TrackArtwork(
+                                                networkUrl: snapshot.data,
+                                                size: width,
+                                                border: false,
+                                                useCachedNetworkImage: true,
+                                              ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              pick.$1,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+        if (_activeAlbum != null) ...[
+          Padding(
+            padding: const EdgeInsets.all(MouzikaTokens.space4),
+            child: Text(
+              _activeAlbum!,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          if (_albumTracks.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Finding tracks?'),
+            ),
+          for (final track in _albumTracks)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: MouzikaTokens.space4,
+                vertical: MouzikaTokens.space1,
+              ),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  border: Border.all(
+                    color: colors.onSurface,
+                    width: MouzikaTokens.border,
                   ),
+                ),
+                child: ListTile(
+                  title: Text(track.title, maxLines: 1),
+                  subtitle: Text(track.channelTitle, maxLines: 1),
+                  leading: TrackArtwork(
+                    networkUrl: track.thumbnailUrl,
+                    size: 44,
+                    useCachedNetworkImage: true,
+                  ),
+                  onTap: () => widget.onPlay(track),
                 ),
               ),
             ),
         ],
-      ),
+      ],
     );
   }
 
   Widget _buildShimmerList(bool isDark) {
+    final theme = Theme.of(context);
     return SizedBox(
       height: 210,
       child: ListView.builder(
@@ -190,63 +278,41 @@ class RecommendationsSectionState extends State<RecommendationsSection>
         padding: const EdgeInsets.symmetric(horizontal: 16),
         itemCount: 4,
         itemBuilder: (context, index) {
-          return AnimatedBuilder(
-            animation: _shimmerController,
-            builder: (context, child) {
-              return Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 150,
-                      height: 150,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        gradient: LinearGradient(
-                          colors: isDark
-                              ? [
-                                  Colors.grey[800]!,
-                                  Colors.grey[700]!,
-                                  Colors.grey[800]!,
-                                ]
-                              : [
-                                  Colors.grey[200]!,
-                                  Colors.grey[100]!,
-                                  Colors.grey[200]!,
-                                ],
-                          stops: [
-                            0.0,
-                            _shimmerController.value,
-                            1.0,
-                          ],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                      ),
+          return Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 150,
+                  height: 150,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    border: Border.all(
+                      color: theme.colorScheme.onSurface,
+                      width: MouzikaTokens.border,
                     ),
-                    const SizedBox(height: 10),
-                    Container(
-                      width: 120,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        color: isDark ? Colors.grey[800] : Colors.grey[200],
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      width: 80,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: isDark ? Colors.grey[800] : Colors.grey[200],
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                    ),
-                  ],
+                  ),
+                  child: Icon(
+                    Icons.graphic_eq_rounded,
+                    color: theme.colorScheme.onSurfaceVariant,
+                    size: 36,
+                  ),
                 ),
-              );
-            },
+                const SizedBox(height: 10),
+                Container(
+                  width: 120,
+                  height: 12,
+                  color: theme.colorScheme.surfaceContainerHighest,
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: 80,
+                  height: 10,
+                  color: theme.colorScheme.surfaceContainerHighest,
+                ),
+              ],
+            ),
           );
         },
       ),
@@ -254,40 +320,40 @@ class RecommendationsSectionState extends State<RecommendationsSection>
   }
 
   Widget _buildErrorChip(bool isDark) {
+    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
         onTap: () => _loadRecommendations(forceRefresh: true),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color: isDark
-                ? Colors.grey[800]!.withOpacity(0.5)
-                : Colors.grey[100],
-            borderRadius: BorderRadius.circular(12),
+            color: theme.colorScheme.surface,
+            border: Border.all(
+              color: theme.colorScheme.onSurface,
+              width: MouzikaTokens.border,
+            ),
           ),
           child: Row(
             children: [
               Icon(
                 Icons.info_outline_rounded,
                 size: 20,
-                color: isDark ? Colors.grey[400] : Colors.grey[600],
+                color: theme.colorScheme.error,
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   'Couldn\'t load recommendations. Tap to retry.',
-                  style: GoogleFonts.poppins(
-                    fontSize: 13,
-                    color: isDark ? Colors.grey[400] : Colors.grey[600],
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
               Icon(
                 Icons.refresh_rounded,
                 size: 18,
-                color: Theme.of(context).primaryColor,
+                color: theme.colorScheme.primary,
               ),
             ],
           ),
@@ -299,7 +365,7 @@ class RecommendationsSectionState extends State<RecommendationsSection>
   Widget _buildRecommendationList(bool isDark) {
     final displayList = _recommendations;
     return SizedBox(
-      height: 220,
+      height: 282,
       child: AnimationLimiter(
         child: ListView.builder(
           scrollDirection: Axis.horizontal,
@@ -325,6 +391,7 @@ class RecommendationsSectionState extends State<RecommendationsSection>
   }
 
   Widget _buildRecommendationCard(VideoResult video, bool isDark) {
+    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(right: 16),
       child: GestureDetector(
@@ -352,6 +419,50 @@ class RecommendationsSectionState extends State<RecommendationsSection>
                   fontWeight: FontWeight.w500,
                   color: isDark ? Colors.white : Colors.black87,
                   height: 1.3,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Semantics(
+                button: true,
+                label: 'Save ${video.title} offline',
+                child: InkWell(
+                  onTap:
+                      _downloadingIds.contains(video.videoId)
+                          ? null
+                          : () => _download(video),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.secondary,
+                      border: Border.all(
+                        color: theme.colorScheme.onSurface,
+                        width: MouzikaTokens.border,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _downloadingIds.contains(video.videoId)
+                              ? Icons.hourglass_bottom_rounded
+                              : Icons.download_rounded,
+                          size: 16,
+                          color: theme.colorScheme.onSecondary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          _downloadingIds.contains(video.videoId)
+                              ? 'Saving'
+                              : 'Save offline',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: theme.colorScheme.onSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
               if (video.channelTitle.isNotEmpty) ...[
@@ -382,9 +493,10 @@ class RecommendationsSectionState extends State<RecommendationsSection>
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: isDark
-                ? Colors.black.withOpacity(0.3)
-                : Colors.black.withOpacity(0.08),
+            color:
+                isDark
+                    ? Colors.black.withOpacity(0.3)
+                    : Colors.black.withOpacity(0.08),
             blurRadius: 8,
             offset: const Offset(0, 3),
           ),
@@ -420,7 +532,10 @@ class RecommendationsSectionState extends State<RecommendationsSection>
                         bottom: 4,
                         right: 4,
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 2,
+                          ),
                           decoration: BoxDecoration(
                             color: Colors.black.withOpacity(0.75),
                             borderRadius: BorderRadius.circular(4),
@@ -469,7 +584,10 @@ class RecommendationsSectionState extends State<RecommendationsSection>
                               overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.poppins(
                                 fontSize: 10,
-                                color: isDark ? Colors.grey[500] : Colors.grey[600],
+                                color:
+                                    isDark
+                                        ? Colors.grey[500]
+                                        : Colors.grey[600],
                               ),
                             ),
                           ),
@@ -503,61 +621,46 @@ class RecommendationsSectionState extends State<RecommendationsSection>
     );
   }
 
-  Widget _buildThumbnail(VideoResult video, bool isDark, double width, double height) {
+  Widget _buildThumbnail(
+    VideoResult video,
+    bool isDark,
+    double width,
+    double height,
+  ) {
+    final theme = Theme.of(context);
     return Container(
       width: width,
       height: height,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: theme.colorScheme.onSurface,
+          width: MouzikaTokens.border,
+        ),
         boxShadow: [
           BoxShadow(
-            color: isDark
-                ? Colors.black.withOpacity(0.4)
-                : Colors.black.withOpacity(0.12),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: theme.colorScheme.onSurface,
+            offset: const Offset(
+              MouzikaTokens.shadowOffset,
+              MouzikaTokens.shadowOffset,
+            ),
           ),
         ],
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
+      child: ClipRect(
         child: Stack(
           fit: StackFit.expand,
           children: [
             _buildThumbnailImage(video, isDark),
-            // Gradient overlay
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: Container(
-                height: 50,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      Colors.black.withOpacity(0.6),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            // Duration badge
             Positioned(
               bottom: 6,
               right: 6,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.75),
-                  borderRadius: BorderRadius.circular(4),
-                ),
+                color: theme.colorScheme.onSurface,
                 child: Text(
                   video.duration,
                   style: GoogleFonts.poppins(
-                    color: Colors.white,
+                    color: theme.colorScheme.surface,
                     fontSize: 10,
                     fontWeight: FontWeight.w500,
                   ),
@@ -569,16 +672,12 @@ class RecommendationsSectionState extends State<RecommendationsSection>
               bottom: 6,
               left: 6,
               child: Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: Theme.of(context).primaryColor.withOpacity(0.9),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
+                padding: const EdgeInsets.all(4),
+                color: theme.colorScheme.primary,
+                child: Icon(
                   Icons.play_arrow_rounded,
-                  color: Colors.white,
-                  size: 18,
+                  color: theme.colorScheme.onPrimary,
+                  size: 24,
                 ),
               ),
             ),
@@ -592,14 +691,15 @@ class RecommendationsSectionState extends State<RecommendationsSection>
     return Image.network(
       video.thumbnailUrl,
       fit: BoxFit.cover,
-      errorBuilder: (context, error, stackTrace) => Container(
-        color: isDark ? Colors.grey[800] : Colors.grey[200],
-        child: Icon(
-          Icons.music_note_rounded,
-          size: 40,
-          color: isDark ? Colors.grey[600] : Colors.grey[400],
-        ),
-      ),
+      errorBuilder:
+          (context, error, stackTrace) => Container(
+            color: Theme.of(context).colorScheme.secondary,
+            child: Icon(
+              Icons.music_note_rounded,
+              size: 40,
+              color: Theme.of(context).colorScheme.onSecondary,
+            ),
+          ),
     );
   }
 
@@ -608,7 +708,8 @@ class RecommendationsSectionState extends State<RecommendationsSection>
       context: context,
       backgroundColor: isDark ? Colors.grey[850] : Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.zero,
+        side: BorderSide(width: MouzikaTokens.border),
       ),
       builder: (context) {
         return SafeArea(
@@ -684,10 +785,7 @@ class RecommendationsSectionState extends State<RecommendationsSection>
                     height: 40,
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
-                        colors: [
-                          Colors.green.withOpacity(0.7),
-                          Colors.green,
-                        ],
+                        colors: [Colors.green.withOpacity(0.7), Colors.green],
                       ),
                       borderRadius: BorderRadius.circular(10),
                     ),
@@ -712,7 +810,7 @@ class RecommendationsSectionState extends State<RecommendationsSection>
                   ),
                   onTap: () {
                     Navigator.pop(context);
-                    widget.onDownload(video);
+                    _download(video);
                   },
                 ),
               ],

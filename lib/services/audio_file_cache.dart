@@ -15,12 +15,19 @@ class AudioFileCache {
     String id,
     Uri url, {
     Map<String, String> headers = const {},
+    String extension = 'mp3',
+    Stream<List<int>>? audioStream,
+    int? expectedLength,
     void Function(double)? onProgress,
   }) async {
     if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(id)) {
       throw ArgumentError.value(id, 'id', 'Invalid audio identifier');
     }
-    final existing = _pending[id];
+    if (!['mp3', 'm4a'].contains(extension)) {
+      throw ArgumentError('Unsupported audio format');
+    }
+    final key = '$id.$extension';
+    final existing = _pending[key];
     if (existing != null) {
       if (onProgress != null) {
         existing.listeners.add(onProgress);
@@ -34,12 +41,19 @@ class AudioFileCache {
     }
     final pending = _PendingAudio();
     if (onProgress != null) pending.listeners.add(onProgress);
-    _pending[id] = pending;
-    pending.result = _resolve(id, url, headers, pending.report);
+    _pending[key] = pending;
+    pending.result = _resolve(
+      key,
+      url,
+      headers,
+      pending.report,
+      audioStream,
+      expectedLength,
+    );
     try {
       return await pending.result;
     } finally {
-      _pending.remove(id);
+      _pending.remove(key);
     }
   }
 
@@ -48,9 +62,11 @@ class AudioFileCache {
     Uri url,
     Map<String, String> headers,
     void Function(double)? onProgress,
+    Stream<List<int>>? audioStream,
+    int? expectedLength,
   ) async {
     await directory.create(recursive: true);
-    final file = File('${directory.path}/$id.mp3');
+    final file = File('${directory.path}/$id');
     if (await isValidAudio(file)) {
       onProgress?.call(1);
       return file;
@@ -61,9 +77,14 @@ class AudioFileCache {
     try {
       onProgress?.call(0.05);
       final request = http.Request('GET', url)..headers.addAll(headers);
-      final response = await client
-          .send(request)
-          .timeout(const Duration(seconds: 45));
+      final response =
+          audioStream != null
+              ? http.StreamedResponse(
+                audioStream,
+                200,
+                contentLength: expectedLength,
+              )
+              : await client.send(request).timeout(const Duration(seconds: 45));
       if (response.statusCode != 200) {
         throw HttpException('Audio request failed (${response.statusCode})');
       }
@@ -110,15 +131,20 @@ class AudioFileCache {
     }
   }
 
-  /// Sanity check for MP3 data, not a replacement for decoder validation.
+  /// Container signature check for MP3 or MP4/AAC, not decoder validation.
   static Future<bool> isValidAudio(File file) async {
     if (!await file.exists() || await file.length() < 1000) return false;
     final handle = await file.open();
     try {
-      final bytes = await handle.read(3);
-      return bytes.length == 3 &&
+      final bytes = await handle.read(12);
+      return bytes.length >= 3 &&
           ((bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33) ||
-              (bytes[0] == 0xff && (bytes[1] & 0xe0) == 0xe0));
+              (bytes[0] == 0xff && (bytes[1] & 0xe0) == 0xe0) ||
+              (bytes.length >= 12 &&
+                  bytes[4] == 0x66 &&
+                  bytes[5] == 0x74 &&
+                  bytes[6] == 0x79 &&
+                  bytes[7] == 0x70));
     } finally {
       await handle.close();
     }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
-import 'youtube_http_client.dart';
+import 'scrapingant_client.dart';
+import 'audio_client.dart';
 
 /// A wrapper around youtube_explode_dart that provides **automatic retry
 /// with transparent fallback** across multiple connection strategies,
@@ -8,12 +9,10 @@ import 'youtube_http_client.dart';
 class YouTubeService {
   /// Connection strategies, ordered by preference.
   /// `null` means "direct" (no proxy).
+  static const _proxyKey = String.fromEnvironment('SCRAPINGANT_API_KEY');
   final List<String?> _strategies = [
-    null, // direct — try first
-    'https://api.allorigins.win/raw?url=',
-    'https://api.codetabs.com/v1/proxy/?quest=',
-    'https://thingproxy.freeboard.io/fetch/',
-    'https://corsproxy.io/?url=',
+    null,
+    if (_proxyKey.isNotEmpty) 'scrapingant',
   ];
 
   /// Index of the strategy that succeeded last time (sticky preference).
@@ -38,7 +37,7 @@ class YouTubeService {
   Future<String> searchVideos(String query) async {
     _lastSearchList = null; // reset pagination on new search
     Object? lastError;
-    final preferredStrategy = _preferredStrategy;
+    final preferredStrategy = _preferredStrategy % _strategies.length;
 
     for (var attempt = 0; attempt < _strategies.length; attempt++) {
       if (_disposed) throw StateError('Search session closed');
@@ -98,39 +97,36 @@ class YouTubeService {
   /// Whether there might be more results to load.
   bool get hasMoreResults => _lastSearchList != null;
 
-  /// Return the direct audio‑only stream URL (highest bitrate).
-  /// Also retries across strategies. Handles live streams gracefully.
-  Future<String> getAudioStreamUrl(String videoId) async {
-    Object? lastError;
-    final preferredStrategy = _preferredStrategy;
+  /// Prefer audio-only MP4/AAC: native decoding, seeking and honest .m4a files.
+  Future<({Uri uri, int size})> getAudioStream(String videoId) async {
+    // A proxy-resolved media URL can be tied to the proxy IP. Always try direct.
+    const preferredStrategy = 0;
 
     for (var attempt = 0; attempt < _strategies.length; attempt++) {
+      if (_disposed) throw StateError('Audio session closed');
       final idx = (preferredStrategy + attempt) % _strategies.length;
       try {
         final yt = _getClient(idx);
         final manifest = await yt.videos.streamsClient
-            .getManifest(videoId)
+            .getManifest(videoId, ytClients: [audioClient])
             .timeout(const Duration(seconds: 18));
 
-        // Try audio-only first, fall back to muxed if no audio-only
-        final audioStreams = manifest.audioOnly;
+        // Never download video frames just to play music.
+        final audioStreams =
+            manifest.audioOnly.where((s) => s.container.name == 'mp4').toList();
         if (audioStreams.isNotEmpty) {
-          final audio = audioStreams.withHighestBitrate();
-          _preferredStrategy = idx;
-          return audio.url.toString();
+          audioStreams.sort(
+            (a, b) =>
+                b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond),
+          );
+          final audio = audioStreams.first;
+          if (_disposed) throw StateError('Audio session closed');
+          return (uri: audio.url, size: audio.size.totalBytes);
         }
 
-        // Fallback: try muxed streams (video+audio)
-        final muxedStreams = manifest.muxed;
-        if (muxedStreams.isNotEmpty) {
-          final muxed = muxedStreams.withHighestBitrate();
-          _preferredStrategy = idx;
-          return muxed.url.toString();
-        }
-
-        throw Exception('No audio streams available for this video');
-      } catch (e) {
-        lastError = e;
+        throw StateError('No compatible audio-only stream available');
+      } catch (_) {
+        if (_disposed) rethrow;
         _disposeClient();
         if (attempt < _strategies.length - 1) {
           await Future.delayed(const Duration(milliseconds: 300));
@@ -139,7 +135,8 @@ class YouTubeService {
       }
     }
 
-    throw Exception('Could not get audio stream: $lastError');
+    // Signed media URLs and provider details must not reach UI/logs.
+    throw StateError('Audio is unavailable. Check your connection and retry.');
   }
 
   void dispose() {
@@ -176,7 +173,9 @@ class YouTubeService {
     if (gateway == null) {
       _yt = YoutubeExplode();
     } else {
-      _yt = YoutubeExplode(httpClient: ProxyHttpClient(gateway));
+      _yt = YoutubeExplode(
+        httpClient: YoutubeHttpClient(ScrapingAntClient(_proxyKey)),
+      );
     }
     return _yt!;
   }

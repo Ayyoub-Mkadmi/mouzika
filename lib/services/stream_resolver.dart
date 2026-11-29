@@ -1,54 +1,124 @@
 import 'dart:io';
 import 'package:hive/hive.dart';
+import 'package:path_provider/path_provider.dart';
+import '../backend/youtube_service.dart';
 import '../models/track.dart';
 import 'audio_file_cache.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'ranged_audio_source.dart';
+import 'listening_history.dart';
+import 'package:just_audio/just_audio.dart';
 
-/// Resolves a video ID into a locally-cached audio file.
-///
-/// Uses the same RapidAPI YouTube-to-MP3 service that the download feature
-/// uses, with streamed download for progress reporting and caching.
+/// Playback resolves a URI; only explicit downloads wait for complete files.
 class StreamResolver {
-  static Directory? _cacheDir;
-
-  static const String _apiKeyPrefKey = 'rapidApiKey';
-  static const String _defaultApiKey =
-      '30f0a8d6e4msh13d82afdd7da410p195c0ejsn41d7f2805fb1';
-  static const String _rapidApiHost =
-      'youtube-mp3-audio-video-downloader.p.rapidapi.com';
-  static const String _baseUrl =
-      'https://youtube-mp3-audio-video-downloader.p.rapidapi.com/download-mp3/';
-
   static AudioFileCache? _cache;
+  static final _urls =
+      <String, ({({Uri uri, int size}) audio, DateTime created})>{};
+  static final _pending = <String, Future<({Uri uri, int size})>>{};
+  static Future<AudioFileCache> _audioCache() async {
+    if (_cache != null) return _cache!;
+    final temporary = await getTemporaryDirectory();
+    // Assign after the await so concurrent first calls share the same cache.
+    return _cache ??= AudioFileCache(
+      Directory('${temporary.path}/mouzika_audio_v3'),
+    );
+  }
 
-  static Future<File> resolve(
-    String videoId, {
-    void Function(double progress)? onProgress,
-  }) async {
-    // Saved downloads are the fastest source and work without a network.
+  static Future<File?> _local(String id) async {
+    if (!RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(id)) {
+      throw ArgumentError('Invalid video identifier');
+    }
     if (Hive.isBoxOpen('tracks')) {
-      final track = Hive.box<Track>('tracks').get(videoId);
+      final track = Hive.box<Track>('tracks').get(id);
       if (track != null) {
-        final local = File(track.mp3Path);
-        if (await AudioFileCache.isValidAudio(local)) {
-          onProgress?.call(1);
-          return local;
-        }
+        final file = File(track.mp3Path);
+        if (await AudioFileCache.isValidAudio(file)) return file;
       }
     }
-    _cacheDir ??= await getTemporaryDirectory();
-    _cache ??= AudioFileCache(Directory('${_cacheDir!.path}/mouzika_audio_v2'));
-    final prefs = await SharedPreferences.getInstance();
-    final savedKey = prefs.getString(_apiKeyPrefKey)?.trim() ?? '';
-    return _cache!.resolve(
-      videoId,
-      Uri.parse('$_baseUrl$videoId?quality=low'),
-      headers: {
-        'x-rapidapi-key': savedKey.isEmpty ? _defaultApiKey : savedKey,
-        'x-rapidapi-host': _rapidApiHost,
-      },
-      onProgress: onProgress,
-    );
+    final cache = await _audioCache();
+    final history = await ListeningHistory.instance.offlineFile(id);
+    if (history != null) return history;
+    final file = File('${cache.directory.path}/$id.m4a');
+    return await AudioFileCache.isValidAudio(file) ? file : null;
+  }
+
+  static Future<Uri> playbackUri(String id) async {
+    final local = await _local(id);
+    return local?.uri ?? (await _remote(id)).uri;
+  }
+
+  static Future<AudioSource> playbackSource(String id, {dynamic tag}) async {
+    final local = await _local(id);
+    if (local != null) return AudioSource.uri(local.uri, tag: tag);
+    final audio = await _remote(id);
+    return RangedAudioSource(audio.uri, audio.size, tag: tag);
+  }
+
+  static void invalidate(String id) => _urls.remove(id);
+  static Future<({Uri uri, int size})> _remote(String id) async {
+    final cached = _urls[id];
+    if (cached != null &&
+        DateTime.now().difference(cached.created) <
+            const Duration(minutes: 2)) {
+      return cached.audio;
+    }
+    final pending = _pending[id];
+    if (pending != null) return pending;
+    final future = _resolveRemote(id);
+    _pending[id] = future;
+    try {
+      return await future;
+    } finally {
+      _pending.remove(id);
+    }
+  }
+
+  static Future<({Uri uri, int size})> _resolveRemote(String id) async {
+    final service = YouTubeService();
+    try {
+      final audio = await service.getAudioStream(id);
+      if (_urls.length >= 24) {
+        final oldest = _urls.keys.first;
+        _urls.remove(oldest);
+      }
+      _urls[id] = (audio: audio, created: DateTime.now());
+      return audio;
+    } finally {
+      service.dispose();
+    }
+  }
+
+  static Future<File> resolve(
+    String id, {
+    void Function(double)? onProgress,
+  }) async {
+    final local = await _local(id);
+    if (local != null) {
+      onProgress?.call(1);
+      return local;
+    }
+    final cache = await _audioCache();
+    // Reuse a recent playback URL; refresh once only if the source rejects it.
+    for (var attempt = 0; ; attempt++) {
+      try {
+        final audio = await _remote(id);
+        final file = await cache.resolve(
+          id,
+          audio.uri,
+          audioStream: AudioRangeReader().read(
+            audio.uri,
+            audio.size,
+            parallelism: 3,
+          ),
+          expectedLength: audio.size,
+          extension: 'm4a',
+          onProgress: onProgress,
+        );
+        await ListeningHistory.instance.retain(id, file);
+        return file;
+      } on AudioRangeException catch (error) {
+        invalidate(id);
+        if (attempt == 1 || ![403, 404, 410].contains(error.status)) rethrow;
+      }
+    }
   }
 }

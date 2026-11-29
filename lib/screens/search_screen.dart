@@ -50,7 +50,6 @@ class _SearchScreenState extends State<SearchScreen>
   int _searchGeneration = 0;
   int _playGeneration = 0;
   String? _pageError;
-  String? _streamingVideoId; // ID of the song currently being stream-loaded
 
   Timer? _debounceTimer;
 
@@ -283,15 +282,17 @@ class _SearchScreenState extends State<SearchScreen>
   }
 
   /// Download a video — with progress tracking.
-  void _onDownloadVideo(VideoResult video) async {
+  Future<void> _onDownloadVideo(VideoResult video) async {
     if (_downloadProgress.containsKey(video.videoId)) return;
     if (_downloadedIds.contains(video.videoId)) return;
 
     if (!mounted) return;
     setState(() => _downloadProgress[video.videoId] = 0.0);
 
+    String? downloadError;
     final ok = await Downloader.downloadAndStore(
       video,
+      onError: (message) => downloadError = message,
       onProgress: (progress) {
         if (!mounted) return;
         if (progress < 0) {
@@ -313,7 +314,9 @@ class _SearchScreenState extends State<SearchScreen>
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          ok ? '✓ Saved "${video.title}"' : '✗ Download failed – try again',
+          ok
+              ? '✓ Saved "${video.title}"'
+              : (downloadError ?? 'Download failed. Try again.'),
           style: GoogleFonts.poppins(fontSize: 13),
         ),
         backgroundColor: ok ? Colors.green[700] : Colors.red[700],
@@ -335,7 +338,6 @@ class _SearchScreenState extends State<SearchScreen>
   Future<void> _onPlayVideo(VideoResult video) async {
     if (!mounted) return;
     final generation = ++_playGeneration;
-    setState(() => _streamingVideoId = video.videoId);
     try {
       await AutoPlayService().startSession(video);
     } catch (_) {
@@ -349,10 +351,6 @@ class _SearchScreenState extends State<SearchScreen>
             ),
           ),
         );
-      }
-    } finally {
-      if (mounted && generation == _playGeneration) {
-        setState(() => _streamingVideoId = null);
       }
     }
   }
@@ -416,7 +414,7 @@ class _SearchScreenState extends State<SearchScreen>
             onPlay: _onPlayVideo,
             isDownloading: _downloadProgress.containsKey(video.videoId),
             isDownloaded: _downloadedIds.contains(video.videoId),
-            isStreamLoading: _streamingVideoId == video.videoId,
+            isStreamLoading: false,
             downloadProgress: _downloadProgress[video.videoId] ?? 0.0,
           );
         },

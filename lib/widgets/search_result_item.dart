@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
-import 'package:google_fonts/google_fonts.dart';
+
 import '../models/video_result.dart';
+import '../theme/mouzika_tokens.dart';
 
 /// A compact, overflow-safe search result card.
 ///
@@ -45,9 +46,10 @@ class _SearchResultItemState extends State<SearchResultItem>
       vsync: this,
       duration: const Duration(milliseconds: 150),
     );
-    _scaleAnim = Tween<double>(begin: 1.0, end: 0.96).animate(
-      CurvedAnimation(parent: _tapController, curve: Curves.easeInOut),
-    );
+    _scaleAnim = Tween<double>(
+      begin: 1.0,
+      end: 0.96,
+    ).animate(CurvedAnimation(parent: _tapController, curve: Curves.easeInOut));
   }
 
   @override
@@ -69,8 +71,8 @@ class _SearchResultItemState extends State<SearchResultItem>
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final primary = Theme.of(context).primaryColor;
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
 
     return AnimationConfiguration.staggeredList(
       position: widget.index,
@@ -80,62 +82,53 @@ class _SearchResultItemState extends State<SearchResultItem>
         child: FadeInAnimation(
           child: AnimatedBuilder(
             animation: _scaleAnim,
-            builder: (context, child) => Transform.scale(
-              scale: _scaleAnim.value,
-              child: child,
-            ),
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 300),
-              opacity: widget.isStreamLoading ? 0.7 : 1.0,
-              child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: widget.isStreamLoading
-                        ? (isDark
-                            ? [primary.withOpacity(0.15), primary.withOpacity(0.08)]
-                            : [primary.withOpacity(0.08), primary.withOpacity(0.03)])
-                        : (isDark
-                            ? [Colors.grey[850]!, Colors.grey[800]!]
-                            : [Colors.white, Colors.grey[50]!]),
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(16),
-                  border: widget.isStreamLoading
-                      ? Border.all(color: primary.withOpacity(0.3), width: 1.5)
-                      : null,
-                  boxShadow: [
-                    BoxShadow(
-                      color: isDark
-                          ? Colors.black.withOpacity(0.25)
-                          : Colors.grey.withOpacity(0.15),
-                      spreadRadius: 0,
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
+            builder:
+                (context, child) =>
+                    Transform.scale(scale: _scaleAnim.value, child: child),
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surface,
+                border: Border.all(
+                  color:
+                      widget.isStreamLoading
+                          ? primary
+                          : theme.colorScheme.onSurface,
+                  width:
+                      widget.isStreamLoading
+                          ? MouzikaTokens.borderEmphasis
+                          : MouzikaTokens.border,
                 ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(16),
-                    onTap: () => widget.onPlay(widget.video),
-                    onTapDown: _onTapDown,
-                    onTapUp: _onTapUp,
-                    onTapCancel: _onTapCancel,
+                boxShadow: [
+                  BoxShadow(
+                    color: theme.colorScheme.onSurface,
+                    offset: const Offset(
+                      MouzikaTokens.shadowOffset,
+                      MouzikaTokens.shadowOffset,
+                    ),
+                  ),
+                ],
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () => widget.onPlay(widget.video),
+                  onTapDown: _onTapDown,
+                  onTapUp: _onTapUp,
+                  onTapCancel: _onTapCancel,
+                  child: Semantics(
+                    button: true,
+                    label: 'Play ${widget.video.title}',
+                    value: widget.isStreamLoading ? 'Preparing to play' : null,
                     child: Padding(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(MouzikaTokens.space3),
                       child: Row(
                         children: [
-                          // Thumbnail
-                          _buildThumbnail(isDark, primary),
-                          const SizedBox(width: 12),
-                          // Title + channel
-                          Expanded(child: _buildInfo(isDark)),
-                          const SizedBox(width: 8),
-                          // Action buttons
-                          _buildActions(isDark, primary),
+                          _buildThumbnail(theme, primary),
+                          const SizedBox(width: MouzikaTokens.space3),
+                          Expanded(child: _buildInfo(theme)),
+                          const SizedBox(width: MouzikaTokens.space2),
+                          _buildActions(theme, primary),
                         ],
                       ),
                     ),
@@ -149,50 +142,53 @@ class _SearchResultItemState extends State<SearchResultItem>
     );
   }
 
-  Widget _buildThumbnail(bool isDark, Color primary) {
+  Widget _buildThumbnail(ThemeData theme, Color primary) {
     return Stack(
       children: [
         Container(
           width: 110,
           height: 70,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: theme.colorScheme.onSurface,
+              width: MouzikaTokens.border,
+            ),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(0.15),
-                blurRadius: 4,
-                offset: const Offset(0, 2),
+                color: theme.colorScheme.onSurface,
+                offset: const Offset(2, 2),
               ),
             ],
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(10),
+          child: ClipRect(
             child: Stack(
               fit: StackFit.expand,
               children: [
                 Image.network(
                   widget.video.thumbnailUrl,
                   fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    color: isDark ? Colors.grey[700] : Colors.grey[200],
-                    child: Icon(Icons.music_note_rounded,
-                        color: isDark ? Colors.grey[400] : Colors.grey),
-                  ),
+                  errorBuilder:
+                      (_, __, ___) => Container(
+                        color: theme.colorScheme.secondary,
+                        child: Icon(
+                          Icons.music_note_rounded,
+                          color: theme.colorScheme.onSecondary,
+                        ),
+                      ),
                 ),
-                // Duration badge
                 Positioned(
                   bottom: 4,
                   right: 4,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.75),
-                      borderRadius: BorderRadius.circular(4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 2,
                     ),
+                    color: theme.colorScheme.onSurface,
                     child: Text(
                       widget.video.duration,
-                      style: GoogleFonts.poppins(
-                        color: Colors.white,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.surface,
                         fontSize: 10,
                         fontWeight: FontWeight.w500,
                       ),
@@ -207,16 +203,14 @@ class _SearchResultItemState extends State<SearchResultItem>
         if (widget.isStreamLoading)
           Positioned.fill(
             child: Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                color: Colors.black.withOpacity(0.4),
-              ),
+              color: theme.colorScheme.onSurface.withOpacity(0.78),
               child: Center(
                 child: SizedBox(
-                  width: 28, height: 28,
+                  width: 28,
+                  height: 28,
                   child: CircularProgressIndicator(
                     strokeWidth: 2.5,
-                    color: Colors.white,
+                    color: theme.colorScheme.surface,
                   ),
                 ),
               ),
@@ -226,17 +220,15 @@ class _SearchResultItemState extends State<SearchResultItem>
     );
   }
 
-  Widget _buildInfo(bool isDark) {
+  Widget _buildInfo(ThemeData theme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
           widget.video.title,
-          style: GoogleFonts.poppins(
-            fontWeight: FontWeight.w600,
-            fontSize: 13,
-            color: isDark ? Colors.white : Colors.black87,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
           ),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
@@ -247,7 +239,7 @@ class _SearchResultItemState extends State<SearchResultItem>
             Icon(
               Icons.person_outline_rounded,
               size: 13,
-              color: isDark ? Colors.grey[400] : Colors.grey[600],
+              color: theme.colorScheme.onSurfaceVariant,
             ),
             const SizedBox(width: 3),
             Expanded(
@@ -255,8 +247,8 @@ class _SearchResultItemState extends State<SearchResultItem>
                 widget.video.channelTitle.isNotEmpty
                     ? widget.video.channelTitle
                     : "YouTube Music",
-                style: GoogleFonts.poppins(
-                  color: isDark ? Colors.grey[400] : Colors.grey[600],
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                   fontSize: 11,
                   fontWeight: FontWeight.w400,
                 ),
@@ -273,14 +265,14 @@ class _SearchResultItemState extends State<SearchResultItem>
             children: [
               Expanded(
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
+                  borderRadius: BorderRadius.zero,
                   child: LinearProgressIndicator(
-                    value: widget.downloadProgress > 0
-                        ? widget.downloadProgress
-                        : null,
+                    value:
+                        widget.downloadProgress > 0
+                            ? widget.downloadProgress
+                            : null,
                     minHeight: 3,
-                    backgroundColor:
-                        isDark ? Colors.grey[700] : Colors.grey[200],
+                    backgroundColor: theme.colorScheme.surfaceContainerHighest,
                     color: Theme.of(context).primaryColor,
                   ),
                 ),
@@ -288,9 +280,9 @@ class _SearchResultItemState extends State<SearchResultItem>
               const SizedBox(width: 8),
               Text(
                 _progressLabel(widget.downloadProgress),
-                style: GoogleFonts.poppins(
+                style: theme.textTheme.labelSmall?.copyWith(
                   fontSize: 9,
-                  color: isDark ? Colors.grey[400] : Colors.grey[600],
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ],
@@ -300,74 +292,56 @@ class _SearchResultItemState extends State<SearchResultItem>
     );
   }
 
-  Widget _buildActions(bool isDark, Color primary) {
+  Widget _buildActions(ThemeData theme, Color primary) {
     return SizedBox(
-      width: 40,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Download / Downloaded indicator
-          if (widget.isDownloading)
-            SizedBox(
-              width: 32, height: 32,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  CircularProgressIndicator(
-                    value: widget.downloadProgress > 0
-                        ? widget.downloadProgress
-                        : null,
-                    strokeWidth: 2,
-                    color: primary,
-                    backgroundColor: isDark ? Colors.grey[700] : Colors.grey[300],
-                  ),
-                  Text(
-                    '${(widget.downloadProgress * 100).toInt()}%',
-                    style: GoogleFonts.poppins(
-                      fontSize: 7,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? Colors.white70 : Colors.grey[700],
+      width: MouzikaTokens.controlTarget,
+      height: MouzikaTokens.controlTarget,
+      child: Semantics(
+        label:
+            widget.isDownloaded
+                ? 'Downloaded'
+                : widget.isDownloading
+                ? 'Downloading ${widget.video.title}'
+                : 'Download ${widget.video.title}',
+        liveRegion: widget.isDownloading,
+        child:
+            widget.isDownloading
+                ? Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    SizedBox.square(
+                      dimension: 34,
+                      child: CircularProgressIndicator(
+                        value:
+                            widget.downloadProgress > 0
+                                ? widget.downloadProgress
+                                : null,
+                        strokeWidth: 3,
+                        color: primary,
+                        backgroundColor:
+                            theme.colorScheme.surfaceContainerHighest,
+                      ),
                     ),
+                    Text(
+                      '${(widget.downloadProgress * 100).toInt()}%',
+                      style: theme.textTheme.labelSmall?.copyWith(fontSize: 8),
+                    ),
+                  ],
+                )
+                : widget.isDownloaded
+                ? Tooltip(
+                  message: 'Downloaded',
+                  child: Icon(
+                    Icons.check_circle_rounded,
+                    color: theme.colorScheme.tertiary,
+                    size: 26,
                   ),
-                ],
-              ),
-            )
-          else if (widget.isDownloaded)
-            Container(
-              width: 32, height: 32,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.green.withOpacity(0.12),
-              ),
-              child: const Icon(Icons.check_rounded, color: Colors.green, size: 18),
-            )
-          else
-            _buildIconButton(
-              Icons.download_rounded,
-              primary.withOpacity(0.7),
-              () => widget.onDownload(widget.video),
-            ),
-          const SizedBox(height: 6),
-          // Play button
-          _buildIconButton(
-            Icons.play_arrow_rounded,
-            Colors.green,
-            () => widget.onPlay(widget.video),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildIconButton(IconData icon, Color color, VoidCallback onPressed) {
-    return SizedBox(
-      width: 32, height: 32,
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(),
-        iconSize: 22,
-        icon: Icon(icon, color: color),
-        onPressed: onPressed,
+                )
+                : IconButton(
+                  tooltip: 'Download ${widget.video.title}',
+                  onPressed: () => widget.onDownload(widget.video),
+                  icon: const Icon(Icons.download_rounded),
+                ),
       ),
     );
   }

@@ -1,4 +1,4 @@
-# Device verification
+﻿# Device verification
 
 Run from the Flutter project directory. Current evidence and outstanding failures: [work log](WORK_LOG.md).
 
@@ -42,3 +42,16 @@ Use `adb -s <device> shell pidof com.example.mouzika` to identify the process, t
 
 ## Approval history
 An earlier phone command was not executed because automatic approval review hit its usage limit. A later normal retry was approved and device work resumed. If this recurs, wait for service recovery or request user guidance; do not circumvent the check.
+
+## Remote audio regression (2026-11-29)
+
+Latest evidence: [AUDIO_LATENCY_FIX.md](AUDIO_LATENCY_FIX.md). Explicit diagnostic:
+
+```powershell
+$env:DEBUG = '' # Prevent Gradle command echo, including encoded build configuration.
+flutter build apk --profile --target-platform android-arm64 --no-pub -t tool/device_remote_audio_check.dart --dart-define-from-file=.local/provider-keys.json
+adb install -r build/app/outputs/flutter-apk/app-profile.apk
+adb shell am start -n com.example.mouzika/.MainActivity
+```
+
+This diagnostic plays a named song, seeks to 120 seconds, saves it in the library, verifies local replay, and pauses. Existing saved copies make subsequent runs local; do not label those timings cold remote startup. Read only this app's PID logs for `MOUZIKA_REMOTE_CHECK`. Restore `-t lib/main.dart` afterward. Provider configuration is local and Git-ignored; never paste keys or signed media URLs into reports.

@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:audio_service/audio_service.dart'; // Keep for MediaItem tag
 import 'package:hive/hive.dart'; // Import Hive for Track lookup
 import '../models/track.dart'; // Import Track model
+import 'listening_history.dart';
 
 class AudioPlayerManager {
   static final AudioPlayerManager _instance = AudioPlayerManager._internal();
@@ -58,7 +59,10 @@ class AudioPlayerManager {
     };
     final audioSources =
         files.map((file) {
-          final fileName = file.uri.pathSegments.last.replaceAll('.mp3', '');
+          final fileName = file.uri.pathSegments.last.replaceFirst(
+            RegExp(r'\.(mp3|m4a)$', caseSensitive: false),
+            '',
+          );
           final track = tracksByPath[file.path];
           // Create MediaItem with artwork if available
           return AudioSource.uri(
@@ -118,6 +122,12 @@ class AudioPlayerManager {
   }
 
   void play() {
+    unawaited(
+      Future<void>.delayed(
+        const Duration(milliseconds: 300),
+        ListeningHistory.instance.recordCurrent,
+      ),
+    );
     // play() completes when playback finishes, so it must not block commands.
     unawaited(
       _audioPlayer.play().catchError((Object error, StackTrace stack) {

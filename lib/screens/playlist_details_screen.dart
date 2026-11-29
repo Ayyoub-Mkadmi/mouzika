@@ -8,9 +8,10 @@ import 'package:hive_flutter/hive_flutter.dart'; // Import Hive
 import 'package:mouzika/models/track.dart'; // Import Track model
 import 'package:mouzika/screens/song_picker_screen.dart';
 import 'package:path/path.dart' as p;
-import 'package:provider/provider.dart'; // Import Provider
-import '../providers/theme_provider.dart'; // Import ThemeProvider
 import '../models/playlist.dart';
+import '../theme/mouzika_tokens.dart';
+import '../widgets/design_system/mouzika_button.dart';
+import '../widgets/design_system/track_artwork.dart';
 
 class PlaylistDetailScreen extends StatefulWidget {
   final Playlist playlist;
@@ -114,26 +115,6 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
           backgroundColor: Colors.orange[700],
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
-          ),
-          action: SnackBarAction(
-            label: 'UNDO',
-            textColor: Colors.white,
-            onPressed: () {
-              // This would require storing the removed song path and index
-              // For simplicity, we'll just notify the user that they need to add it again
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    'Please use "Add Songs" to add the song back',
-                    style: GoogleFonts.poppins(),
-                  ),
-                  behavior: SnackBarBehavior.floating,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              );
-            },
           ),
         ),
       );
@@ -250,7 +231,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
 
   String _formatFileName(String fileName) {
     // Remove .mp3 extension
-    String name = fileName.replaceAll('.mp3', '');
+    String name = fileName.replaceFirst(RegExp(r'\.(mp3|m4a)$', caseSensitive: false), '');
 
     // Replace underscores with spaces
     name = name.replaceAll('_', ' ');
@@ -259,10 +240,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
   }
 
   Widget _buildEmptyState(BuildContext context) {
-    // Pass context
-    final isDark =
-        Provider.of<ThemeProvider>(context).isDarkMode; // Use ThemeProvider
-    final primaryColor = Theme.of(context).primaryColor;
+    final theme = Theme.of(context);
 
     return FadeTransition(
       opacity: _fadeAnimation,
@@ -271,65 +249,51 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 120,
-              height: 120,
+              width: 104,
+              height: 104,
               decoration: BoxDecoration(
-                color:
-                    isDark
-                        ? Colors.grey[800]!.withOpacity(0.3)
-                        : Colors.grey[200]!.withOpacity(0.5),
-                shape: BoxShape.circle,
+                color: theme.colorScheme.secondary,
+                border: Border.all(
+                  color: theme.colorScheme.onSurface,
+                  width: MouzikaTokens.borderEmphasis,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: theme.colorScheme.onSurface,
+                    offset: const Offset(5, 5),
+                  ),
+                ],
               ),
               child: Icon(
                 Icons.music_off,
-                color: primaryColor.withOpacity(0.7), // Use primaryColor
-                size: 60,
+                color: theme.colorScheme.onSecondary,
+                size: 54,
               ),
             ),
             const SizedBox(height: 24),
             Text(
-              "No Songs Yet",
-              style: GoogleFonts.poppins(
-                color: isDark ? Colors.white : Colors.grey[800],
-                fontSize: 22,
-                fontWeight: FontWeight.w600,
+              "No songs yet",
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontFamily: 'BarlowCondensed',
+                fontWeight: FontWeight.w700,
               ),
             ),
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 40),
               child: Text(
-                "Add songs to your playlist to start listening",
+                "Add downloaded songs to this playlist to start listening.",
                 textAlign: TextAlign.center,
-                style: GoogleFonts.poppins(
-                  color: isDark ? Colors.grey[400] : Colors.grey[600],
-                  fontSize: 15,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ),
             const SizedBox(height: 32),
-            ElevatedButton.icon(
+            MouzikaButton(
+              icon: Icons.add,
+              label: 'Add songs',
               onPressed: _addSongs,
-              icon: const Icon(Icons.add),
-              label: Text(
-                "Add Songs",
-                style: GoogleFonts.poppins(
-                  fontWeight: FontWeight.w500,
-                  fontSize: 16,
-                ),
-              ),
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 12,
-                ),
-                backgroundColor: primaryColor, // Use primaryColor
-                foregroundColor: Colors.white,
-                elevation: 4,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(30),
-                ),
-              ),
             ),
           ],
         ),
@@ -338,68 +302,31 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
   }
 
   Widget _buildLoadingState(BuildContext context) {
-    // Pass context
-    final isDark =
-        Provider.of<ThemeProvider>(context).isDarkMode; // Use ThemeProvider
-    final primaryColor = Theme.of(context).primaryColor;
-
+    final theme = Theme.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 80,
-            height: 80,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color:
-                  isDark
-                      ? Colors.grey[800]!.withOpacity(0.3)
-                      : Colors.grey[100],
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: CircularProgressIndicator(
-              color: primaryColor, // Use primaryColor
-              strokeWidth: 3,
-            ),
+          CircularProgressIndicator(
+            color: theme.colorScheme.primary,
+            strokeWidth: 3,
           ),
           const SizedBox(height: 24),
-          Text(
-            "Loading playlist...", // Updated text
-            style: GoogleFonts.poppins(
-              color: isDark ? Colors.grey[300] : Colors.grey[700],
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
+          Text("Loading playlist…", style: theme.textTheme.titleMedium),
         ],
       ),
     );
   }
 
   Widget _buildFallbackIcon(BuildContext context) {
-    // Pass context
-    final isDark =
-        Provider.of<ThemeProvider>(context).isDarkMode; // Use ThemeProvider
-
-    return Container(
-      color: isDark ? Colors.grey[800] : Colors.grey[300],
-      child: Center(
-        child: Icon(
-          Icons.music_note,
-          color: isDark ? Colors.grey[600] : Colors.grey[400],
-          size: 30,
-        ),
-      ),
-    );
+    return TrackArtwork(size: 50);
   }
 
   @override
   Widget build(BuildContext context) {
-    // Get theme info from Provider
-    final isDark = Provider.of<ThemeProvider>(context).isDarkMode;
-    final primaryColor = Theme.of(context).primaryColor;
-    final scaffoldBackgroundColor = Theme.of(context).scaffoldBackgroundColor;
+    final theme = Theme.of(context);
+    final primaryColor = theme.colorScheme.primary;
+    final scaffoldBackgroundColor = theme.scaffoldBackgroundColor;
 
     return Scaffold(
       backgroundColor: scaffoldBackgroundColor, // Use theme background
@@ -409,31 +336,27 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
         surfaceTintColor: Colors.transparent,
         title: Text(
           _playlist.name,
-          style: GoogleFonts.poppins(
-            fontWeight: FontWeight.w600,
-            color: isDark ? Colors.white : Colors.black87, // Adjust title color
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontFamily: 'BarlowCondensed',
+            fontWeight: FontWeight.w700,
           ),
-        ),
-        iconTheme: IconThemeData(
-          color: isDark ? Colors.white : Colors.black87, // Adjust icon color
         ),
         actions: [
           IconButton(
-            icon: Icon(
-              Icons.add,
-              color: isDark ? Colors.white : primaryColor,
-            ), // Use primaryColor in light mode
+            icon: const Icon(Icons.add),
             onPressed: _addSongs,
-            tooltip: 'Add Songs',
+            tooltip: 'Add songs',
           ),
         ],
       ),
       floatingActionButton:
           _playlist.songs.isNotEmpty
               ? FloatingActionButton(
+                tooltip: 'Play all songs',
                 onPressed: _playAll,
-                backgroundColor: primaryColor, // Use primaryColor
-                child: const Icon(Icons.play_arrow, color: Colors.white),
+                backgroundColor: theme.colorScheme.secondary,
+                foregroundColor: theme.colorScheme.onSecondary,
+                child: const Icon(Icons.play_arrow),
               )
               : null,
       body:
@@ -463,7 +386,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                     // Try to find thumbnail path by replacing mp3 with jpg in the path
                     final String potentialThumbPath = path
                         .replaceAll('/mp3s/', '/thumbnails/')
-                        .replaceAll('.mp3', '.jpg');
+                        .replaceFirst(RegExp(r'\.(mp3|m4a)$', caseSensitive: false), '.jpg');
                     final bool hasThumb = File(potentialThumbPath).existsSync();
 
                     return AnimationConfiguration.staggeredList(
@@ -493,15 +416,27 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                                 context: context,
                                 builder: (BuildContext context) {
                                   return AlertDialog(
+                                    shape: const RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.zero,
+                                      side: BorderSide(
+                                        width: MouzikaTokens.border,
+                                      ),
+                                    ),
                                     title: Text(
                                       'Remove from Playlist',
-                                      style: GoogleFonts.poppins(
-                                        fontWeight: FontWeight.bold,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.titleLarge?.copyWith(
+                                        fontFamily: 'BarlowCondensed',
+                                        fontWeight: FontWeight.w700,
                                       ),
                                     ),
                                     content: Text(
                                       'Do you want to remove this song from the playlist?\n\nThe song will remain in your library.',
-                                      style: GoogleFonts.poppins(),
+                                      style:
+                                          Theme.of(
+                                            context,
+                                          ).textTheme.bodyMedium,
                                     ),
                                     actions: <Widget>[
                                       TextButton(
@@ -509,23 +444,14 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                                             () => Navigator.of(
                                               context,
                                             ).pop(false),
-                                        child: Text(
-                                          'CANCEL',
-                                          style: GoogleFonts.poppins(
-                                            color: Colors.grey[600],
-                                          ),
-                                        ),
+                                        child: const Text('Cancel'),
                                       ),
                                       TextButton(
                                         onPressed:
                                             () =>
                                                 Navigator.of(context).pop(true),
-                                        child: Text(
-                                          'REMOVE',
-                                          style: GoogleFonts.poppins(
-                                            color: Colors.red,
-                                            fontWeight: FontWeight.bold,
-                                          ),
+                                        child: const Text(
+                                          'Remove from playlist',
                                         ),
                                       ),
                                     ],
@@ -542,23 +468,18 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                                 vertical: 8,
                               ),
                               decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors:
-                                      isDark
-                                          ? [
-                                            Colors.grey[850]!,
-                                            Colors.grey[800]!,
-                                          ]
-                                          : [Colors.white, Colors.grey[50]!],
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
+                                color: theme.colorScheme.surface,
+                                border: Border.all(
+                                  color: theme.colorScheme.onSurface,
+                                  width: MouzikaTokens.border,
                                 ),
-                                borderRadius: BorderRadius.circular(12),
                                 boxShadow: [
                                   BoxShadow(
-                                    color: Colors.black.withOpacity(0.1),
-                                    blurRadius: 8,
-                                    offset: const Offset(0, 2),
+                                    color: theme.colorScheme.onSurface,
+                                    offset: const Offset(
+                                      MouzikaTokens.shadowOffset,
+                                      MouzikaTokens.shadowOffset,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -568,7 +489,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                                   vertical: 8,
                                 ),
                                 leading: ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
+                                  borderRadius: BorderRadius.zero,
                                   child: SizedBox(
                                     width: 50,
                                     height: 50,
@@ -591,10 +512,8 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen>
                                 ),
                                 title: Text(
                                   formattedName,
-                                  style: GoogleFonts.poppins(
-                                    fontWeight: FontWeight.w500,
-                                    color:
-                                        isDark ? Colors.white : Colors.black87,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w700,
                                   ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,

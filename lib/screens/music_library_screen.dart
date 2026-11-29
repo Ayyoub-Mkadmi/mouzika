@@ -1,6 +1,7 @@
 import '../services/playback_actions.dart';
 import 'dart:io';
 import 'dart:convert';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
@@ -10,6 +11,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:hive/hive.dart'; // Import Hive
 import '../models/playlist.dart'; // Assuming correct path
 import '../models/track.dart'; // Import Track model
+import '../theme/mouzika_tokens.dart';
+import '../widgets/design_system/track_artwork.dart';
 
 class MusicLibraryScreen extends StatefulWidget {
   const MusicLibraryScreen({super.key});
@@ -25,6 +28,7 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
   bool _isLoading = true;
   late AnimationController _animationController;
   late Box<Track> _trackBox; // Hive box for tracks
+  StreamSubscription<BoxEvent>? _tracksSubscription;
 
   @override
   void initState() {
@@ -39,6 +43,7 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
 
   Future<void> _initializeAndLoad() async {
     await _openHiveBox();
+    _tracksSubscription = _trackBox.watch().listen((_) => _loadMusicFiles());
     await _loadMusicFiles();
     await _loadPlaylists();
   }
@@ -60,12 +65,14 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
 
   @override
   void dispose() {
+    _tracksSubscription?.cancel();
     _animationController.dispose();
     // Hive boxes are typically kept open for the app's lifetime
     super.dispose();
   }
 
   Future<void> _loadMusicFiles() async {
+    if (!mounted) return;
     setState(() {
       _isLoading = true;
     });
@@ -79,7 +86,11 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
               .listSync()
               .where(
                 (file) =>
-                    file is File && file.path.toLowerCase().endsWith('.mp3'),
+                    file is File &&
+                    RegExp(
+                      r'\.(mp3|m4a)$',
+                      caseSensitive: false,
+                    ).hasMatch(file.path),
               )
               .cast<File>()
               .toList();
@@ -92,12 +103,14 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
               (titles[b.path] ?? b.uri.pathSegments.last).toLowerCase(),
             ),
       );
+      if (!mounted) return;
       setState(() {
         _mp3Files = files;
         _isLoading = false;
       });
     } else {
       await musicDir.create(recursive: true);
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
       });
@@ -315,7 +328,10 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
   }
 
   String _formatFileName(String fileName) {
-    String name = fileName.replaceAll('.mp3', '');
+    String name = fileName.replaceFirst(
+      RegExp(r'\.(mp3|m4a)$', caseSensitive: false),
+      '',
+    );
     name = name.replaceAll('_', ' ');
     return name;
   }
@@ -330,7 +346,7 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
   }
 
   Future<bool?> _confirmDeleteSong(File file) async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
     final track = _findTrackByPath(file.path);
     final trackTitle =
         track?.title ?? _formatFileName(file.path.split('/').last);
@@ -339,70 +355,40 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
       context: context,
       builder:
           (_) => AlertDialog(
-            backgroundColor: isDark ? Colors.grey[850] : Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
+            backgroundColor: theme.colorScheme.surface,
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.zero,
+              side: BorderSide(width: MouzikaTokens.border),
             ),
             title: Text(
-              'Delete Song',
-              style: GoogleFonts.poppins(
-                fontWeight: FontWeight.w600,
-                color: isDark ? Colors.white : Colors.black87,
+              'Delete song',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontFamily: 'BarlowCondensed',
+                fontWeight: FontWeight.w700,
               ),
             ),
             content: Text(
               'Are you sure you want to delete "$trackTitle"? This will remove the file permanently.',
-              style: GoogleFonts.poppins(
-                color: isDark ? Colors.grey[300] : Colors.grey[700],
-              ),
+              style: theme.textTheme.bodyMedium,
             ),
             actions: [
               TextButton(
                 onPressed:
                     () =>
                         Navigator.pop(context, false), // Return false on cancel
-                child: Text(
-                  'Cancel',
-                  style: GoogleFonts.poppins(
-                    color: isDark ? Colors.grey[400] : Colors.grey[600],
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
+                child: const Text('Cancel'),
               ),
-              Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Colors.red.shade400, Colors.red.shade700],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(30),
-                ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(30),
-                    onTap: () async {
-                      Navigator.pop(
-                        context,
-                        true,
-                      ); // Return true to confirm deletion
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
-                      child: Text(
-                        'Delete',
-                        style: GoogleFonts.poppins(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: theme.colorScheme.error,
+                  foregroundColor: theme.colorScheme.onError,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: BorderRadius.zero,
+                    side: BorderSide(width: MouzikaTokens.border),
                   ),
                 ),
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Delete'),
               ),
             ],
           ),
@@ -502,7 +488,6 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
     final fileName = file.path.split('/').last;
     final formattedName =
         _findTrackByPath(file.path)?.title ?? _formatFileName(fileName);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final track = _findTrackByPath(file.path);
     final thumbPath = track?.thumbPath ?? '';
     final hasThumb = thumbPath.isNotEmpty && File(thumbPath).existsSync();
@@ -560,31 +545,24 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors:
-                      isDark
-                          ? [Colors.grey[850]!, Colors.grey[800]!]
-                          : [Colors.white, Colors.grey[50]!],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
+                color: Theme.of(context).colorScheme.surface,
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.onSurface,
+                  width: MouzikaTokens.border,
                 ),
-                borderRadius: BorderRadius.circular(16),
                 boxShadow: [
                   BoxShadow(
-                    color:
-                        isDark
-                            ? Colors.black.withOpacity(0.3)
-                            : Colors.grey.withOpacity(0.2),
-                    spreadRadius: 1,
-                    blurRadius: 8,
-                    offset: const Offset(0, 3),
+                    color: Theme.of(context).colorScheme.onSurface,
+                    offset: const Offset(
+                      MouzikaTokens.shadowOffset,
+                      MouzikaTokens.shadowOffset,
+                    ),
                   ),
                 ],
               ),
               child: Material(
                 color: Colors.transparent,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
                   onTap: () async {
                     HapticFeedback.lightImpact();
                     // Corrected method call
@@ -602,18 +580,13 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
                           width: 60,
                           height: 60,
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.2),
-                                spreadRadius: 1,
-                                blurRadius: 4,
-                                offset: const Offset(0, 2),
-                              ),
-                            ],
+                            border: Border.all(
+                              color: Theme.of(context).colorScheme.onSurface,
+                              width: MouzikaTokens.border,
+                            ),
                           ),
                           child: ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.zero,
                             child:
                                 hasThumb
                                     ? Image.file(
@@ -621,9 +594,9 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
                                       fit: BoxFit.cover,
                                       errorBuilder:
                                           (context, error, stackTrace) =>
-                                              _buildFallbackIcon(isDark),
+                                              _buildFallbackIcon(),
                                     )
-                                    : _buildFallbackIcon(isDark),
+                                    : _buildFallbackIcon(),
                           ),
                         ),
                         const SizedBox(width: 16),
@@ -634,11 +607,8 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
                               Text(
                                 track?.title ??
                                     formattedName, // Use Hive title if available
-                                style: GoogleFonts.poppins(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 15,
-                                  color: isDark ? Colors.white : Colors.black87,
-                                ),
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w800),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -649,21 +619,15 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
                                     Icons.music_note,
                                     size: 14,
                                     color:
-                                        isDark
-                                            ? Colors.grey[400]
-                                            : Colors.grey[600],
+                                        Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
                                     "Local Music",
-                                    style: GoogleFonts.poppins(
-                                      color:
-                                          isDark
-                                              ? Colors.grey[400]
-                                              : Colors.grey[600],
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w400,
-                                    ),
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
                                   ),
                                 ],
                               ),
@@ -672,13 +636,13 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
                         ),
                         _buildActionButton(
                           icon: Icons.playlist_add,
-                          color: Theme.of(context).primaryColor,
+                          color: Theme.of(context).colorScheme.primary,
                           onPressed: () => _addToPlaylist(file),
                         ),
                         const SizedBox(width: 8),
                         _buildActionButton(
                           icon: Icons.play_arrow_rounded,
-                          color: Colors.green,
+                          color: Theme.of(context).colorScheme.primary,
                           onPressed: () async {
                             HapticFeedback.lightImpact();
                             // Corrected method call
@@ -701,17 +665,8 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
     );
   }
 
-  Widget _buildFallbackIcon(bool isDark) {
-    return Container(
-      color: isDark ? Colors.grey[800] : Colors.grey[300],
-      child: Center(
-        child: Icon(
-          Icons.music_note,
-          color: isDark ? Colors.grey[600] : Colors.grey[400],
-          size: 30,
-        ),
-      ),
-    );
+  Widget _buildFallbackIcon() {
+    return TrackArtwork(size: 60);
   }
 
   Widget _buildActionButton({
@@ -719,37 +674,38 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
     required Color color,
     required VoidCallback onPressed,
   }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      width: 40,
-      height: 40,
+      width: MouzikaTokens.controlTarget,
+      height: MouzikaTokens.controlTarget,
       decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: isDark ? Colors.grey[700] : Colors.grey[200],
+        color: Theme.of(context).colorScheme.secondary,
+        border: Border.all(
+          color: Theme.of(context).colorScheme.onSurface,
+          width: MouzikaTokens.border,
+        ),
         boxShadow: [
           BoxShadow(
-            color:
-                isDark
-                    ? Colors.black.withOpacity(0.2)
-                    : Colors.grey.withOpacity(0.3),
-            blurRadius: 3,
-            offset: const Offset(0, 1),
+            color: Theme.of(context).colorScheme.onSurface,
+            offset: const Offset(2, 2),
           ),
         ],
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(20),
           onTap: onPressed,
-          child: Icon(icon, color: color, size: 24),
+          child: Icon(
+            icon,
+            color: Theme.of(context).colorScheme.onSecondary,
+            size: 24,
+          ),
         ),
       ),
     );
   }
 
   Widget _buildEmptyState() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
     return FadeTransition(
       opacity: _animationController, // Use controller directly for fade
       child: Center(
@@ -757,28 +713,33 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 120,
-              height: 120,
+              width: 104,
+              height: 104,
               decoration: BoxDecoration(
-                color:
-                    isDark
-                        ? Colors.grey[800]!.withOpacity(0.3)
-                        : Colors.grey[200]!.withOpacity(0.5),
-                shape: BoxShape.circle,
+                color: theme.colorScheme.secondary,
+                border: Border.all(
+                  color: theme.colorScheme.onSurface,
+                  width: MouzikaTokens.borderEmphasis,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: theme.colorScheme.onSurface,
+                    offset: const Offset(5, 5),
+                  ),
+                ],
               ),
               child: Icon(
                 Icons.library_music_outlined,
-                color: Theme.of(context).primaryColor.withOpacity(0.7),
-                size: 60,
+                color: theme.colorScheme.onSecondary,
+                size: 54,
               ),
             ),
             const SizedBox(height: 24),
             Text(
-              "Your Library is Empty",
-              style: GoogleFonts.poppins(
-                color: isDark ? Colors.white : Colors.grey[800],
-                fontSize: 22,
-                fontWeight: FontWeight.w600,
+              "Your library is empty",
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontFamily: 'BarlowCondensed',
+                fontWeight: FontWeight.w700,
               ),
             ),
             const SizedBox(height: 12),
@@ -787,9 +748,8 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
               child: Text(
                 "Download songs from the search screen to add them here.",
                 textAlign: TextAlign.center,
-                style: GoogleFonts.poppins(
-                  color: isDark ? Colors.grey[400] : Colors.grey[600],
-                  fontSize: 15,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ),
@@ -800,36 +760,17 @@ class _MusicLibraryScreenState extends State<MusicLibraryScreen>
   }
 
   Widget _buildLoadingState() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 80,
-            height: 80,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color:
-                  isDark
-                      ? Colors.grey[800]!.withOpacity(0.3)
-                      : Colors.grey[100],
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: CircularProgressIndicator(
-              color: Theme.of(context).primaryColor,
-              strokeWidth: 3,
-            ),
+          CircularProgressIndicator(
+            color: theme.colorScheme.primary,
+            strokeWidth: 3,
           ),
           const SizedBox(height: 24),
-          Text(
-            "Loading music library...",
-            style: GoogleFonts.poppins(
-              color: isDark ? Colors.grey[300] : Colors.grey[700],
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
+          Text("Loading music library…", style: theme.textTheme.titleMedium),
         ],
       ),
     );

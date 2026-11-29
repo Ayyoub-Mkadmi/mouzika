@@ -137,4 +137,45 @@ void main() {
     );
     expect(await (await cache.resolve('track', url)).readAsBytes(), audio);
   });
+
+  test('M4A is published with its real extension and reused', () async {
+    final m4a = [
+      0,
+      0,
+      0,
+      32,
+      0x66,
+      0x74,
+      0x79,
+      0x70,
+      0x4d,
+      0x34,
+      0x41,
+      0x20,
+      ...List.filled(2000, 0),
+    ];
+    var requests = 0;
+    final cache = AudioFileCache(
+      directory,
+      clientFactory:
+          () => StreamClient(() async {
+            requests++;
+            return http.StreamedResponse(
+              Stream.value(m4a),
+              200,
+              headers: {'content-type': 'audio/mp4'},
+              contentLength: m4a.length,
+            );
+          }),
+    );
+    final file = await cache.resolve('aac', url, extension: 'm4a');
+    expect(file.path, endsWith('.m4a'));
+    expect(await AudioFileCache.isValidAudio(file), isTrue);
+    expect((await cache.resolve('aac', url, extension: 'm4a')).path, file.path);
+    expect(requests, 1);
+    await expectLater(
+      cache.resolve('aac', url, extension: '../other'),
+      throwsArgumentError,
+    );
+  });
 }

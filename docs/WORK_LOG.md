@@ -67,3 +67,19 @@ Updated: 2026-11-28 (Europe/Paris). Read this first when resuming.
 - First profile build took about 257 s; second about 79 s. These are BUILD durations, not app startup latency.
 - Phone work is detached; do not reuse old Flutter session IDs. Discover the device again before new checks.
 - Never print credentials from source, shared preferences, or provider headers.
+
+## Active audio latency work (2026-11-29)
+See [AUDIO_LATENCY_FIX.md](AUDIO_LATENCY_FIX.md) for evidence, changes, provider restriction, and outstanding phone acceptance checks. Work is not complete; diagnostic APK must be replaced with the normal entrypoint before finishing.
+
+### Audio fix outcome
+- Current upstream extraction profile replaces the obsolete Android profile; bounded-range streaming starts before complete download. ScrapingAnt Free subscription rejects YouTube (HTTP 422), so it cannot repair this by itself.
+- Phone acceptance passed: remote ready 6.872 s; seek to 120 s; 5,500,539-byte download saved in 66.615 s; saved-file source ready 90 ms. One sample, not percentiles. Transfer latency remains a follow-up.
+- 19 regression tests passed; full analyzer had no errors and 5 existing warnings. Saved M4A confirmed in normal app Library. See AUDIO_LATENCY_FIX.md for exact scope and source references.
+- Final normal build includes a cache initialization concurrency safeguard; no unrelated style changes were reverted. No commit or subscription purchase was made.
+
+### Performance tuning follow-up (2026-11-29)
+- Playback now delivers incoming audio bytes without waiting for an entire range; explicit downloads use three bounded concurrent ranges, validated and emitted in order. Recent playback URLs are reused instead of forcibly resolving again.
+- Isolated phone benchmark (same 5,500,539-byte file): sequential transfer 56,928 ms; concurrent transfer 17,889 ms. Both passed remote playback, seek to 120 s, and downloaded playback/late seek. Uncached source readiness 2,410 and 5,124 ms. Transfer timings exclude metadata/artwork/library copy; do not compare directly with prior 66.6 s full-pipeline timing.
+- 22 tests passed; targeted reader/resolver analysis clean. Metadata watch-page skipping failed validation and was not enabled. Benchmark preserves library and removes only its unique temporary directory.
+- Normal app restoration follows benchmark; see AUDIO_LATENCY_FIX.md for limitations and exact results.
+- Final normal profile APK rebuilt, installed successfully, and launched after performance benchmarking. Audio benchmark is no longer the app entrypoint.

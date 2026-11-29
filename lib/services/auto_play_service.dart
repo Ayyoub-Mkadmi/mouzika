@@ -7,6 +7,7 @@ import '../models/video_result.dart';
 import 'api_service.dart';
 import 'audio_player_manager.dart';
 import 'stream_resolver.dart';
+import 'listening_history.dart';
 import 'stream_loading_state.dart';
 
 /// Bounded autoplay queue owned by the current playback selection.
@@ -44,18 +45,9 @@ class AutoPlayService {
     final loading = StreamLoadingState();
     loading.startLoading(seedVideo);
     try {
-      final file = await StreamResolver.resolve(
-        seedVideo.videoId,
-        onProgress: (value) {
-          if (!_isCurrent(request)) return;
-          loading.updateProgress(value);
-          onProgress?.call(value);
-        },
-      );
+      final source = await _source(seedVideo);
       if (!_isCurrent(request)) return;
-      final playlist = ConcatenatingAudioSource(
-        children: [_source(seedVideo, file.uri)],
-      );
+      final playlist = ConcatenatingAudioSource(children: [source]);
       _playlist = playlist;
       final loaded = await _manager.setStreamPlaylist(
         playlist,
@@ -63,11 +55,24 @@ class AutoPlayService {
       );
       if (!loaded || !_isCurrent(request)) return;
       _manager.play();
+      unawaited(ListeningHistory.instance.record(seedVideo));
+      // Let playback settle before caching the latest selection for offline history.
+      unawaited(
+        Future<void>.delayed(const Duration(seconds: 8), () async {
+          if (!_isCurrent(request)) return;
+          try {
+            await StreamResolver.resolve(seedVideo.videoId);
+          } catch (_) {
+            /* History stays usable online. */
+          }
+        }),
+      );
       _setupListeners(request);
       if (isEnabled) unawaited(_enqueueNextSongs(request));
     } catch (error) {
       if (_isCurrent(request)) {
-        debugPrint('Playback preparation failed: $error');
+        StreamResolver.invalidate(seedVideo.videoId);
+        debugPrint('Playback preparation failed (${error.runtimeType})');
         stopSession();
         // This request still owns the loading indicator on failure.
         loading.stopLoading();
@@ -78,17 +83,20 @@ class AutoPlayService {
     }
   }
 
-  AudioSource _source(VideoResult video, Uri uri) => AudioSource.uri(
-    uri,
-    tag: MediaItem(
-      id: video.videoId,
-      title: video.title,
-      artUri: Uri.tryParse(video.thumbnailUrl),
-      artist:
-          video.channelTitle.isEmpty ? 'Unknown Artist' : video.channelTitle,
-      extras: {'videoId': video.videoId},
-    ),
-  );
+  Future<AudioSource> _source(VideoResult video) =>
+      StreamResolver.playbackSource(
+        video.videoId,
+        tag: MediaItem(
+          id: video.videoId,
+          title: video.title,
+          artUri: Uri.tryParse(video.thumbnailUrl),
+          artist:
+              video.channelTitle.isEmpty
+                  ? 'Unknown Artist'
+                  : video.channelTitle,
+          extras: {'videoId': video.videoId},
+        ),
+      );
 
   void toggle() {
     isEnabled = !isEnabled;
@@ -118,7 +126,7 @@ class AutoPlayService {
     final index = _manager.audioPlayer.currentIndex;
     upNextTitle.value =
         playlist != null && index != null && index + 1 < playlist.length
-            ? ((playlist.children[index + 1] as UriAudioSource).tag
+            ? ((playlist.children[index + 1] as IndexedAudioSource).tag
                     as MediaItem)
                 .title
             : null;
@@ -159,7 +167,7 @@ class AutoPlayService {
         final video = _upcomingVideos.removeAt(0);
         if (_playedIds.contains(video.videoId)) continue;
         try {
-          final file = await StreamResolver.resolve(video.videoId);
+          final source = await _source(video);
           if (!_isCurrent(request) || !isEnabled) return;
           await _manager.requests.run(request, () async {
             if (!_isCurrent(request) || !isEnabled) return;
@@ -168,7 +176,7 @@ class AutoPlayService {
                 player.processingState == ProcessingState.completed &&
                 player.playing;
             final nextIndex = playlist.length;
-            await playlist.add(_source(video, file.uri));
+            await playlist.add(source);
             if (!_isCurrent(request)) return;
             _playedIds.add(video.videoId);
             _updateUpNext();

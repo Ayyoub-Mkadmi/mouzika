@@ -2,8 +2,9 @@ import '../services/playback_actions.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:mouzika/models/track.dart';
+import 'design_system/mouzika_section_heading.dart';
+import 'design_system/track_artwork.dart';
 
 class RecentlyPlayedSection extends StatelessWidget {
   final List<Track> tracks;
@@ -16,96 +17,28 @@ class RecentlyPlayedSection extends StatelessWidget {
   });
 
   Widget _buildSectionTitle(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
-      child: Row(
-        children: [
-          Container(
-            width: 4,
-            height: 24,
-            decoration: BoxDecoration(
-              color:
-                  isDark
-                      ? Colors.white
-                      : Theme.of(
-                        context,
-                      ).primaryColor, // White in dark, purple in light
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            'Recently Played',
-            style: GoogleFonts.poppins(
-              fontSize: 20,
-              fontWeight: FontWeight.w600,
-              color: isDark ? Colors.white : Colors.black87,
-            ),
-          ),
-        ],
-      ),
-    );
+    return const MouzikaSectionHeading(title: 'Recently played');
   }
 
   Widget _buildThumbnailWidget(Track track, BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     if (track.thumbPath.isNotEmpty) {
       final thumbFile = File(track.thumbPath);
       if (thumbFile.existsSync()) {
         return Hero(
           tag: 'track_${track.videoId}',
-          child: Container(
-            width: 120,
-            height: 120,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.2),
-                  blurRadius: 8,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: Image.file(thumbFile, fit: BoxFit.cover),
-            ),
-          ),
+          child: TrackArtwork(localPath: track.thumbPath, size: 120),
         );
       }
     }
 
-    return Container(
-      width: 120,
-      height: 120,
-      decoration: BoxDecoration(
-        color: isDark ? Colors.grey[800] : Colors.grey[200],
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.1),
-            blurRadius: 4,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Icon(
-        Icons.music_note,
-        size: 40,
-        color: isDark ? Colors.grey[300] : Colors.grey[600],
-      ),
-    );
+    return const TrackArtwork(size: 120);
   }
 
   @override
   Widget build(BuildContext context) {
     if (tracks.isEmpty) return const SizedBox.shrink();
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -151,18 +84,15 @@ class RecentlyPlayedSection extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               _buildThumbnailWidget(track, context),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 8),
                               SizedBox(
                                 width: 120,
                                 child: Text(
                                   track.title,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: GoogleFonts.poppins(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w500,
-                                    color:
-                                        isDark ? Colors.white : Colors.black87,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ),

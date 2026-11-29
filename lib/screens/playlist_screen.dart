@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_staggered_animations/flutter_staggered_animations.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:mouzika/screens/playlist_details_screen.dart'; // Assuming correct path
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart'; // Assuming correct path
+import '../theme/mouzika_tokens.dart';
+import '../widgets/design_system/mouzika_button.dart';
+import '../widgets/design_system/playlist_artwork.dart';
 
 class PlaylistScreen extends StatefulWidget {
   const PlaylistScreen({super.key});
@@ -14,7 +16,8 @@ class PlaylistScreen extends StatefulWidget {
   State<PlaylistScreen> createState() => _PlaylistScreenState();
 }
 
-class _PlaylistScreenState extends State<PlaylistScreen> with SingleTickerProviderStateMixin {
+class _PlaylistScreenState extends State<PlaylistScreen>
+    with SingleTickerProviderStateMixin {
   List<Playlist> _playlists = [];
   bool _isLoading = true;
   late AnimationController _animationController;
@@ -28,10 +31,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> with SingleTickerProvid
       duration: const Duration(milliseconds: 800),
     );
     _fadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _animationController,
-        curve: Curves.easeInOut,
-      ),
+      CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
     );
     _loadPlaylists();
     _animationController.forward();
@@ -47,231 +47,148 @@ class _PlaylistScreenState extends State<PlaylistScreen> with SingleTickerProvid
     setState(() {
       _isLoading = true;
     });
-    
+
     final prefs = await SharedPreferences.getInstance();
     final playlistData = prefs.getStringList('playlists') ?? [];
 
     setState(() {
-      _playlists = playlistData.map((e) => Playlist.fromJson(json.decode(e))).toList();
+      _playlists =
+          playlistData.map((e) => Playlist.fromJson(json.decode(e))).toList();
       _isLoading = false;
     });
   }
 
   Future<void> _savePlaylists() async {
     final prefs = await SharedPreferences.getInstance();
-    final playlistData = _playlists.map((p) => json.encode(p.toJson())).toList();
+    final playlistData =
+        _playlists.map((p) => json.encode(p.toJson())).toList();
     await prefs.setStringList('playlists', playlistData);
   }
 
   void _createPlaylist() async {
     final nameController = TextEditingController();
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final formKey = GlobalKey<FormState>();
 
     await showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: isDark ? Colors.grey[850] : Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
-        title: Text(
-          'Create Playlist',
-          style: GoogleFonts.poppins(
-            fontWeight: FontWeight.w600,
-            color: isDark ? Colors.white : Colors.black87,
-          ),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              autofocus: true,
-              style: GoogleFonts.poppins(
-                color: isDark ? Colors.white : Colors.black87,
-              ),
-              decoration: InputDecoration(
-                hintText: 'Playlist name',
-                hintStyle: GoogleFonts.poppins(
-                  color: isDark ? Colors.grey[400] : Colors.grey[500],
-                ),
-                filled: true,
-                fillColor: isDark ? Colors.grey[800] : Colors.grey[100],
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(15),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(15),
-                  borderSide: BorderSide(
-                    color: Theme.of(context).primaryColor,
-                    width: 1.5,
-                  ),
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
+      builder:
+          (dialogContext) => AlertDialog(
+            title: Text(
+              'Create playlist',
+              style: Theme.of(dialogContext).textTheme.titleLarge?.copyWith(
+                fontFamily: 'BarlowCondensed',
+                fontWeight: FontWeight.w700,
               ),
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              'Cancel',
-              style: GoogleFonts.poppins(
-                color: isDark ? Colors.grey[400] : Colors.grey[600],
-                fontWeight: FontWeight.w500,
+            content: Form(
+              key: formKey,
+              child: TextFormField(
+                controller: nameController,
+                autofocus: true,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Playlist name',
+                  hintText: 'Give your playlist a name',
+                ),
+                validator:
+                    (value) =>
+                        value?.trim().isNotEmpty == true
+                            ? null
+                            : 'Enter a playlist name.',
               ),
             ),
-          ),
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Theme.of(context).primaryColor.withOpacity(0.8),
-                  Theme.of(context).primaryColor,
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
               ),
-              borderRadius: BorderRadius.circular(30),
-            ),
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(30),
-                onTap: () {
+              MouzikaButton(
+                label: 'Create',
+                onPressed: () {
+                  if (!formKey.currentState!.validate()) return;
                   final name = nameController.text.trim();
-                  if (name.isNotEmpty) {
-                    final newPlaylist = Playlist(name: name, songs: []);
-                    setState(() {
-                      _playlists.add(newPlaylist);
-                    });
-                    _savePlaylists();
-                    HapticFeedback.mediumImpact();
-                  }
-                  Navigator.pop(context);
+                  setState(() {
+                    _playlists.add(Playlist(name: name, songs: []));
+                  });
+                  _savePlaylists();
+                  HapticFeedback.mediumImpact();
+                  Navigator.pop(dialogContext);
                 },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: Text(
-                    'Create',
-                    style: GoogleFonts.poppins(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
               ),
-            ),
+            ],
           ),
-        ],
-      ),
     );
+    nameController.dispose();
   }
 
   void _navigateToDetail(Playlist playlist, int index) async {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => PlaylistDetailScreen(
-          playlist: playlist,
-          onPlaylistUpdated: (updated) {
-            setState(() {
-              _playlists[index] = updated;
-            });
-            _savePlaylists();
-          },
-        ),
+        builder:
+            (_) => PlaylistDetailScreen(
+              playlist: playlist,
+              onPlaylistUpdated: (updated) {
+                setState(() {
+                  _playlists[index] = updated;
+                });
+                _savePlaylists();
+              },
+            ),
       ),
     );
   }
 
   // Modified to return Future<bool?> for Dismissible confirmation
   Future<bool?> _confirmDeletePlaylist(int index) async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
     final playlistName = _playlists[index].name;
-    
+
     return await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: isDark ? Colors.grey[850] : Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-        ),
-        title: Text(
-          'Delete Playlist',
-          style: GoogleFonts.poppins(
-            fontWeight: FontWeight.w600,
-            color: isDark ? Colors.white : Colors.black87,
-          ),
-        ),
-        content: Text(
-          'Are you sure you want to delete "$playlistName"?',
-          style: GoogleFonts.poppins(
-            color: isDark ? Colors.grey[300] : Colors.grey[700],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false), // Return false on cancel
-            child: Text(
-              'Cancel',
-              style: GoogleFonts.poppins(
-                color: isDark ? Colors.grey[400] : Colors.grey[600],
-                fontWeight: FontWeight.w500,
+      builder:
+          (_) => AlertDialog(
+            backgroundColor: theme.colorScheme.surface,
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.zero,
+              side: BorderSide(width: MouzikaTokens.border),
+            ),
+            title: Text(
+              'Delete Playlist',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontFamily: 'BarlowCondensed',
+                fontWeight: FontWeight.w700,
               ),
             ),
-          ),
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  Colors.red.shade400,
-                  Colors.red.shade700,
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(30),
+            content: Text(
+              'Are you sure you want to delete "$playlistName"?',
+              style: theme.textTheme.bodyMedium,
             ),
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(30),
-                onTap: () {
-                  // Perform deletion logic here
-                  setState(() {
-                    _playlists.removeAt(index);
-                  });
+            actions: [
+              TextButton(
+                onPressed:
+                    () =>
+                        Navigator.pop(context, false), // Return false on cancel
+                child: const Text('Cancel'),
+              ),
+              MouzikaButton(
+                label: 'Delete playlist',
+                variant: MouzikaButtonVariant.destructive,
+                onPressed: () {
+                  setState(() => _playlists.removeAt(index));
                   _savePlaylists();
                   HapticFeedback.mediumImpact();
-                  Navigator.pop(context, true); // Return true on confirmation
+                  Navigator.pop(context, true);
                 },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: Text(
-                    'Delete',
-                    style: GoogleFonts.poppins(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
               ),
-            ),
+            ],
           ),
-        ],
-      ),
     );
   }
 
   Widget _buildEmptyState() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    
+    final theme = Theme.of(context);
+
     return FadeTransition(
       opacity: _fadeAnimation,
       child: Center(
@@ -279,27 +196,33 @@ class _PlaylistScreenState extends State<PlaylistScreen> with SingleTickerProvid
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 120,
-              height: 120,
+              width: 104,
+              height: 104,
               decoration: BoxDecoration(
-                color: isDark
-                    ? Colors.grey[800]!.withOpacity(0.3)
-                    : Colors.grey[200]!.withOpacity(0.5),
-                shape: BoxShape.circle,
+                color: theme.colorScheme.secondary,
+                border: Border.all(
+                  color: theme.colorScheme.onSurface,
+                  width: MouzikaTokens.borderEmphasis,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: theme.colorScheme.onSurface,
+                    offset: const Offset(5, 5),
+                  ),
+                ],
               ),
               child: Icon(
                 Icons.queue_music,
-                color: Theme.of(context).primaryColor.withOpacity(0.7),
+                color: theme.colorScheme.onSecondary,
                 size: 60,
               ),
             ),
             const SizedBox(height: 24),
             Text(
               "No Playlists Yet",
-              style: GoogleFonts.poppins(
-                color: isDark ? Colors.white : Colors.grey[800],
-                fontSize: 22,
-                fontWeight: FontWeight.w600,
+              style: theme.textTheme.headlineSmall?.copyWith(
+                fontFamily: 'BarlowCondensed',
+                fontWeight: FontWeight.w700,
               ),
             ),
             const SizedBox(height: 12),
@@ -308,73 +231,35 @@ class _PlaylistScreenState extends State<PlaylistScreen> with SingleTickerProvid
               child: Text(
                 "Create playlists to organize your favorite music",
                 textAlign: TextAlign.center,
-                style: GoogleFonts.poppins(
-                  color: isDark ? Colors.grey[400] : Colors.grey[600],
-                  fontSize: 15,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
             ),
             const SizedBox(height: 32),
-            ElevatedButton.icon(
+            MouzikaButton(
+              icon: Icons.add,
+              label: 'Create playlist',
               onPressed: _createPlaylist,
-              icon: const Icon(Icons.add),
-              label: Text(
-                "Create Playlist",
-                style: GoogleFonts.poppins(
-                  fontWeight: FontWeight.w500,
-                  fontSize: 16,
-                ),
-              ),
-              style: ElevatedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 12,
-                ),
-                backgroundColor: Theme.of(context).primaryColor,
-                foregroundColor: Colors.white,
-                elevation: 4,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(30),
-                ),
-              ),
             ),
           ],
         ),
       ),
     );
   }
-  
+
   Widget _buildLoadingState() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    
+    final theme = Theme.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 80,
-            height: 80,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: isDark
-                  ? Colors.grey[800]!.withOpacity(0.3)
-                  : Colors.grey[100],
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: CircularProgressIndicator(
-              color: Theme.of(context).primaryColor,
-              strokeWidth: 3,
-            ),
+          CircularProgressIndicator(
+            color: theme.colorScheme.primary,
+            strokeWidth: 3,
           ),
           const SizedBox(height: 24),
-          Text(
-            "Loading playlists...",
-            style: GoogleFonts.poppins(
-              color: isDark ? Colors.grey[300] : Colors.grey[700],
-              fontSize: 16,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
+          Text("Loading playlists…", style: theme.textTheme.titleMedium),
         ],
       ),
     );
@@ -382,21 +267,23 @@ class _PlaylistScreenState extends State<PlaylistScreen> with SingleTickerProvid
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
 
     if (_isLoading) {
       return _buildLoadingState();
     }
-    
+
     if (_playlists.isEmpty) {
       return _buildEmptyState();
     }
 
     return Scaffold(
       floatingActionButton: FloatingActionButton(
+        tooltip: 'Create playlist',
         onPressed: _createPlaylist,
-        backgroundColor: Theme.of(context).primaryColor,
-        child: const Icon(Icons.add, color: Colors.white),
+        backgroundColor: theme.colorScheme.secondary,
+        foregroundColor: theme.colorScheme.onSecondary,
+        child: const Icon(Icons.add),
       ),
       body: AnimationLimiter(
         child: Padding(
@@ -406,8 +293,10 @@ class _PlaylistScreenState extends State<PlaylistScreen> with SingleTickerProvid
             itemCount: _playlists.length,
             itemBuilder: (context, index) {
               final playlist = _playlists[index];
-              final itemKey = ValueKey<String>(playlist.name + index.toString()); // Unique key
-              
+              final itemKey = ValueKey<String>(
+                playlist.name + index.toString(),
+              ); // Unique key
+
               return AnimationConfiguration.staggeredList(
                 position: index,
                 duration: const Duration(milliseconds: 450),
@@ -426,25 +315,23 @@ class _PlaylistScreenState extends State<PlaylistScreen> with SingleTickerProvid
                       background: Container(
                         margin: const EdgeInsets.only(bottom: 16),
                         padding: const EdgeInsets.symmetric(horizontal: 20),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              Colors.red.shade400,
-                              Colors.red.shade700,
-                            ],
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                          ),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
+                        color: theme.colorScheme.error,
                         child: const Row(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
-                            Icon(Icons.delete_sweep_rounded, color: Colors.white, size: 28),
+                            Icon(
+                              Icons.delete_sweep_rounded,
+                              color: Colors.white,
+                              size: 28,
+                            ),
                             SizedBox(width: 8),
                             Text(
                               'Delete',
-                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
                             ),
                           ],
                         ),
@@ -453,84 +340,55 @@ class _PlaylistScreenState extends State<PlaylistScreen> with SingleTickerProvid
                       child: Container(
                         margin: const EdgeInsets.only(bottom: 16),
                         decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: isDark
-                                ? [Colors.grey[850]!, Colors.grey[800]!]
-                                : [Colors.white, Colors.grey[50]!],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
+                          color: theme.colorScheme.surface,
+                          border: Border.all(
+                            color: theme.colorScheme.onSurface,
+                            width: MouzikaTokens.border,
                           ),
-                          borderRadius: BorderRadius.circular(16),
                           boxShadow: [
                             BoxShadow(
-                              color: isDark
-                                  ? Colors.black.withOpacity(0.3)
-                                  : Colors.grey.withOpacity(0.2),
-                              spreadRadius: 1,
-                              blurRadius: 8,
-                              offset: const Offset(0, 3),
+                              color: theme.colorScheme.onSurface,
+                              offset: const Offset(
+                                MouzikaTokens.shadowOffset,
+                                MouzikaTokens.shadowOffset,
+                              ),
                             ),
                           ],
                         ),
                         child: Material(
                           color: Colors.transparent,
                           child: InkWell(
-                            borderRadius: BorderRadius.circular(16),
                             onTap: () => _navigateToDetail(playlist, index),
                             child: Padding(
                               padding: const EdgeInsets.all(16),
                               child: Row(
                                 children: [
-                                  Container(
-                                    width: 60,
-                                    height: 60,
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [
-                                          Theme.of(context).primaryColor.withOpacity(0.7),
-                                          Theme.of(context).primaryColor,
-                                        ],
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                      ),
-                                      borderRadius: BorderRadius.circular(12),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Theme.of(context).primaryColor.withOpacity(0.3),
-                                          spreadRadius: 1,
-                                          blurRadius: 4,
-                                          offset: const Offset(0, 2),
-                                        ),
-                                      ],
-                                    ),
-                                    child: const Icon(
-                                      Icons.queue_music_rounded,
-                                      color: Colors.white70,
-                                      size: 32,
-                                    ),
-                                  ),
+                                  PlaylistArtwork(playlist: playlist, size: 60),
                                   const SizedBox(width: 16),
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Text(
                                           playlist.name,
-                                          style: GoogleFonts.poppins(
-                                            fontSize: 17,
-                                            fontWeight: FontWeight.w600,
-                                            color: isDark ? Colors.white : Colors.black87,
-                                          ),
+                                          style: theme.textTheme.titleMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w800,
+                                              ),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
                                           '${playlist.songs.length} song${playlist.songs.length != 1 ? 's' : ''}',
-                                          style: GoogleFonts.poppins(
-                                            fontSize: 13,
-                                            color: isDark ? Colors.grey[400] : Colors.grey[600],
-                                          ),
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color:
+                                                    theme
+                                                        .colorScheme
+                                                        .onSurfaceVariant,
+                                              ),
                                         ),
                                       ],
                                     ),
@@ -538,7 +396,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> with SingleTickerProvid
                                   Icon(
                                     Icons.arrow_forward_ios_rounded,
                                     size: 18,
-                                    color: isDark ? Colors.grey[600] : Colors.grey[400],
+                                    color: theme.colorScheme.onSurfaceVariant,
                                   ),
                                 ],
                               ),
@@ -557,4 +415,3 @@ class _PlaylistScreenState extends State<PlaylistScreen> with SingleTickerProvid
     );
   }
 }
-

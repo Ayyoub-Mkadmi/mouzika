@@ -11,6 +11,7 @@ import 'package:cached_network_image/cached_network_image.dart'; // For network 
 
 // Import the PanelStateProvider
 import '../widgets/panel_state_provider.dart';
+import '../theme/mouzika_tokens.dart';
 
 class NowPlayingScreen extends StatefulWidget {
   const NowPlayingScreen({super.key});
@@ -167,17 +168,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         // Build the main UI using the mediaItem
         // This part only rebuilds when mediaItem changes
         return Scaffold(
+          backgroundColor: Theme.of(context).colorScheme.surface,
           body: Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors:
-                    isDark
-                        ? [Colors.grey[900]!, Colors.grey[850]!, Colors.black]
-                        : [Colors.grey[100]!, Colors.grey[50]!, Colors.white],
-              ),
-            ),
+            color: Theme.of(context).colorScheme.surface,
             child: SafeArea(
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -224,9 +217,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                     // Controls and Seekbar listen to their own streams
                     _buildPlayerControls(isDark),
                     const SizedBox(height: 16),
-                    _buildSeekBar(isDark),
+                    _buildSeekBar(),
                     const SizedBox(height: 8),
-                    _buildVolumeControl(isDark),
+                    _buildVolumeControl(),
                   ],
                 ),
               ),
@@ -242,11 +235,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Text(
-          "Now Playing",
-          style: GoogleFonts.poppins(
-            fontSize: 20,
-            fontWeight: FontWeight.w600,
-            color: isDark ? Colors.white : Colors.black87,
+          "NOW PLAYING",
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            fontFamily: 'BarlowCondensed',
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.8,
           ),
         ),
         // Only show playlist button when panel is open
@@ -257,9 +250,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           maintainAnimation: false,
           maintainState: false,
           child: IconButton(
+            tooltip: 'Current playlist',
             icon: Icon(
               Icons.playlist_play,
-              color: isDark ? Colors.white70 : Colors.black54,
+              color: Theme.of(context).colorScheme.onSurface,
               size: 28,
             ),
             onPressed: () {
@@ -296,9 +290,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: isDark ? Colors.grey[850] : Colors.white,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.zero,
+        side: BorderSide(width: MouzikaTokens.border),
       ),
       builder: (context) {
         return Column(
@@ -308,10 +303,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               padding: const EdgeInsets.symmetric(vertical: 16),
               child: Text(
                 'Current Playlist',
-                style: GoogleFonts.poppins(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.white : Colors.black87,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontFamily: 'BarlowCondensed',
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ),
@@ -338,49 +332,29 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors:
-                              isPlaying
-                                  ? [
-                                    Theme.of(
-                                      context,
-                                    ).primaryColor.withOpacity(0.7),
-                                    Theme.of(context).primaryColor,
-                                  ]
-                                  : [
-                                    isDark
-                                        ? Colors.grey[700]!
-                                        : Colors.grey[300]!,
-                                    isDark
-                                        ? Colors.grey[600]!
-                                        : Colors.grey[400]!,
-                                  ],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
+                        color:
+                            isPlaying
+                                ? Theme.of(context).colorScheme.secondary
+                                : Theme.of(context).colorScheme.surfaceVariant,
+                        border: Border.all(
+                          color: Theme.of(context).colorScheme.onSurface,
+                          width: MouzikaTokens.border,
                         ),
-                        borderRadius: BorderRadius.circular(8),
                       ),
                       child: Icon(
                         isPlaying ? Icons.play_arrow : Icons.music_note,
                         color:
                             isPlaying
-                                ? Colors.white
-                                : isDark
-                                ? Colors.white70
-                                : Colors.black54,
+                                ? Theme.of(context).colorScheme.onSecondary
+                                : Theme.of(context).colorScheme.onSurface,
                       ),
                     ),
                     title: Text(
                       songName,
-                      style: GoogleFonts.poppins(
+                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                         fontWeight:
-                            isPlaying ? FontWeight.w600 : FontWeight.w400,
-                        color:
-                            isPlaying
-                                ? Theme.of(context).primaryColor
-                                : isDark
-                                ? Colors.white
-                                : Colors.black87,
+                            isPlaying ? FontWeight.w800 : FontWeight.w500,
+                        color: Theme.of(context).colorScheme.onSurface,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -421,6 +395,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
     final screenWidth = MediaQuery.of(context).size.width;
     final artSize = (screenWidth * 0.7).clamp(0.0, maxArtworkHeight);
+    final theme = Theme.of(context);
+    final title =
+        mediaItem.title.trim().isEmpty ? 'Untitled track' : mediaItem.title;
+    final artist =
+        mediaItem.artist?.trim().isNotEmpty == true
+            ? mediaItem.artist!
+            : 'Unknown artist';
 
     return FadeTransition(
       opacity: _fadeAnimation,
@@ -432,54 +413,49 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               width: artSize,
               height: artSize,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
+                border: Border.all(
+                  color: theme.colorScheme.onSurface,
+                  width: MouzikaTokens.borderEmphasis,
+                ),
                 boxShadow: [
                   BoxShadow(
-                    color:
-                        isDark
-                            ? Colors.black.withOpacity(0.4)
-                            : Colors.black.withOpacity(0.2),
-                    blurRadius: 20,
-                    spreadRadius: 5,
-                    offset: const Offset(0, 10),
+                    color: theme.colorScheme.onSurface,
+                    offset: const Offset(
+                      MouzikaTokens.shadowOffset,
+                      MouzikaTokens.shadowOffset,
+                    ),
                   ),
                 ],
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                // Add ValueKey to Image widgets to help Flutter optimize rebuilds
-                child:
-                    isLocalArt && localArtFile != null
-                        ? Image.file(
-                          localArtFile,
-                          key: ValueKey(mediaItem.artUri.toString()),
-                          fit: BoxFit.cover,
-                          errorBuilder: (c, e, s) => _buildFallbackArt(isDark),
-                        )
-                        : mediaItem.artUri != null
-                        ? CachedNetworkImage(
-                          imageUrl: mediaItem.artUri.toString(),
-                          key: ValueKey(mediaItem.artUri.toString()),
-                          fit: BoxFit.cover,
-                          placeholder:
-                              (context, url) =>
-                                  _buildFallbackArt(isDark, isLoading: true),
-                          errorWidget:
-                              (context, url, error) =>
-                                  _buildFallbackArt(isDark),
-                        )
-                        : _buildFallbackArt(isDark),
-              ),
+              child:
+                  isLocalArt && localArtFile != null
+                      ? Image.file(
+                        localArtFile,
+                        key: ValueKey(mediaItem.artUri.toString()),
+                        fit: BoxFit.cover,
+                        errorBuilder: (c, e, s) => _buildFallbackArt(isDark),
+                      )
+                      : mediaItem.artUri != null
+                      ? CachedNetworkImage(
+                        imageUrl: mediaItem.artUri.toString(),
+                        key: ValueKey(mediaItem.artUri.toString()),
+                        fit: BoxFit.cover,
+                        placeholder:
+                            (context, url) =>
+                                _buildFallbackArt(isDark, isLoading: true),
+                        errorWidget:
+                            (context, url, error) => _buildFallbackArt(isDark),
+                      )
+                      : _buildFallbackArt(isDark),
             ),
             const SizedBox(height: 24),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text(
-                mediaItem.title,
-                style: GoogleFonts.poppins(
-                  fontSize: 22,
+                title,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontFamily: 'BarlowCondensed',
                   fontWeight: FontWeight.w700,
-                  color: isDark ? Colors.white : Colors.black87,
                 ),
                 textAlign: TextAlign.center,
                 maxLines: 2,
@@ -487,16 +463,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               ),
             ),
             const SizedBox(height: 8),
-            if (mediaItem.artist != null && mediaItem.artist!.isNotEmpty)
-              Text(
-                mediaItem.artist!,
-                style: GoogleFonts.poppins(
-                  fontSize: 16,
-                  color: isDark ? Colors.grey[400] : Colors.grey[600],
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+            Text(
+              artist,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
               ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ],
         ),
       ),
@@ -556,21 +530,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           width: 70,
           height: 70,
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).primaryColor.withOpacity(0.8),
-                Theme.of(context).primaryColor,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+            color: Theme.of(context).colorScheme.secondary,
+            border: Border.all(
+              color: Theme.of(context).colorScheme.onSurface,
+              width: MouzikaTokens.borderEmphasis,
             ),
-            shape: BoxShape.circle,
             boxShadow: [
               BoxShadow(
-                color: Theme.of(context).primaryColor.withOpacity(0.3),
-                blurRadius: 15,
-                spreadRadius: 2,
-                offset: const Offset(0, 5),
+                color: Theme.of(context).colorScheme.onSurface,
+                offset: const Offset(
+                  MouzikaTokens.shadowOffset,
+                  MouzikaTokens.shadowOffset,
+                ),
               ),
             ],
           ),
@@ -588,7 +559,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                         }
                         HapticFeedback.mediumImpact();
                       },
-              customBorder: const CircleBorder(),
               child: Center(
                 child:
                     isBuffering
@@ -677,21 +647,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
           width: 70,
           height: 70,
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [
-                Theme.of(context).primaryColor.withOpacity(0.8),
-                Theme.of(context).primaryColor,
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+            color: Theme.of(context).colorScheme.secondary,
+            border: Border.all(
+              color: Theme.of(context).colorScheme.onSurface,
+              width: MouzikaTokens.borderEmphasis,
             ),
-            shape: BoxShape.circle,
             boxShadow: [
               BoxShadow(
-                color: Theme.of(context).primaryColor.withOpacity(0.3),
-                blurRadius: 15,
-                spreadRadius: 2,
-                offset: const Offset(0, 5),
+                color: Theme.of(context).colorScheme.onSurface,
+                offset: const Offset(
+                  MouzikaTokens.shadowOffset,
+                  MouzikaTokens.shadowOffset,
+                ),
               ),
             ],
           ),
@@ -709,7 +676,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                         }
                         HapticFeedback.mediumImpact();
                       },
-              customBorder: const CircleBorder(),
               child: Center(
                 child:
                     isBuffering
@@ -784,7 +750,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     );
   }
 
-  Widget _buildSeekBar(bool isDark) {
+  Widget _buildSeekBar() {
+    final theme = Theme.of(context);
     return StreamBuilder<PositionData>(
       stream: _positionDataStream,
       builder: (context, snapshot) {
@@ -799,22 +766,33 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 trackHeight: 4,
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
                 overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-                activeTrackColor: Theme.of(context).primaryColor,
-                inactiveTrackColor:
-                    isDark ? Colors.grey[700] : Colors.grey[300],
-                thumbColor: Theme.of(context).primaryColor,
-                overlayColor: Theme.of(context).primaryColor.withOpacity(0.2),
+                activeTrackColor: theme.colorScheme.primary,
+                inactiveTrackColor: theme.colorScheme.surfaceVariant,
+                thumbColor: theme.colorScheme.primary,
+                overlayColor: theme.colorScheme.primary.withOpacity(0.2),
               ),
               child: Slider(
                 min: 0.0,
-                max: positionData.duration.inMilliseconds.toDouble(),
-                value: positionData.position.inMilliseconds.toDouble().clamp(
-                  0.0,
-                  positionData.duration.inMilliseconds.toDouble(),
-                ),
-                onChanged: (value) {
-                  _audioPlayer.seek(Duration(milliseconds: value.round()));
-                },
+                max:
+                    positionData.duration.inMilliseconds > 0
+                        ? positionData.duration.inMilliseconds.toDouble()
+                        : 1,
+                value:
+                    positionData.position.inMilliseconds
+                        .toDouble()
+                        .clamp(
+                          0.0,
+                          positionData.duration.inMilliseconds.toDouble(),
+                        )
+                        .toDouble(),
+                onChanged:
+                    positionData.duration.inMilliseconds > 0
+                        ? (value) {
+                          _audioPlayer.seek(
+                            Duration(milliseconds: value.round()),
+                          );
+                        }
+                        : null,
               ),
             ),
             Padding(
@@ -824,17 +802,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                 children: [
                   Text(
                     _formatDuration(positionData.position),
-                    style: GoogleFonts.poppins(
-                      fontSize: 12,
-                      color: isDark ? Colors.grey[400] : Colors.grey[600],
-                    ),
+                    style: theme.textTheme.labelSmall,
                   ),
                   Text(
                     _formatDuration(positionData.duration),
-                    style: GoogleFonts.poppins(
-                      fontSize: 12,
-                      color: isDark ? Colors.grey[400] : Colors.grey[600],
-                    ),
+                    style: theme.textTheme.labelSmall,
                   ),
                 ],
               ),
@@ -845,7 +817,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     );
   }
 
-  Widget _buildVolumeControl(bool isDark) {
+  Widget _buildVolumeControl() {
+    final theme = Theme.of(context);
     return StreamBuilder<double>(
       stream: _audioPlayer.volumeStream,
       builder: (context, snapshot) {
@@ -854,9 +827,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         return Row(
           children: [
             IconButton(
+              tooltip: volume <= 0 ? 'Unmute' : 'Mute',
               icon: Icon(
                 volume <= 0 ? Icons.volume_off : Icons.volume_down,
-                color: isDark ? Colors.white70 : Colors.black54,
+                color: theme.colorScheme.onSurface,
                 size: 20,
               ),
               onPressed: () {
@@ -873,18 +847,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                   overlayShape: const RoundSliderOverlayShape(
                     overlayRadius: 12,
                   ),
-                  activeTrackColor: Theme.of(
-                    context,
-                  ).primaryColor.withOpacity(0.7),
-                  inactiveTrackColor:
-                      isDark ? Colors.grey[700] : Colors.grey[300],
-                  thumbColor: Theme.of(context).primaryColor,
-                  overlayColor: Theme.of(context).primaryColor.withOpacity(0.2),
+                  activeTrackColor: theme.colorScheme.primary,
+                  inactiveTrackColor: theme.colorScheme.surfaceVariant,
+                  thumbColor: theme.colorScheme.primary,
+                  overlayColor: theme.colorScheme.primary.withOpacity(0.2),
                 ),
                 child: Slider(
                   min: 0.0,
                   max: 1.0,
-                  value: volume,
+                  value: volume.clamp(0.0, 1.0).toDouble(),
                   onChanged: (value) {
                     _audioPlayer.setVolume(value);
                   },
@@ -892,9 +863,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
               ),
             ),
             IconButton(
+              tooltip: 'Set volume to maximum',
               icon: Icon(
                 Icons.volume_up,
-                color: isDark ? Colors.white70 : Colors.black54,
+                color: theme.colorScheme.onSurface,
                 size: 20,
               ),
               onPressed: () {

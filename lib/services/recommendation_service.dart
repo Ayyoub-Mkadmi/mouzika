@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 import 'package:hive/hive.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,10 +24,42 @@ class RecommendationService {
   /// Cache key for SharedPreferences
   static const String _cacheKey = 'recommendation_cache';
   static const String _cacheTimeKey = 'recommendation_cache_time';
+  static const String _cacheVersionKey = 'recommendation_cache_version';
+  static const int _cacheVersion = 2;
   static const String _searchHistoryKey = 'search_history';
 
   /// Cache TTL — 1 hour
-  static const Duration _cacheTTL = Duration(hours: 1);
+  static const Duration _cacheTTL = Duration(hours: 12);
+
+  static const _tunisianDiscovery = [
+    'Balti Tunisian songs',
+    'Emel Mathlouthi songs',
+    'Saber Rebai songs',
+    'Lotfi Bouchnak songs',
+    'Tunisian mezoued songs',
+    'Tunisian alternative music',
+  ];
+  static const albumThemes = <(String, String)>[
+    ('Tunisian rap', 'Balti Tunisian rap albums'),
+    ('Mezoued & chaabi', 'Tunisian mezoued albums'),
+    ('Modern Tunisian', 'Emel Mathlouthi Kelmti Horra album'),
+    ('Classics', 'Lotfi Bouchnak albums'),
+    ('Arabic pop', 'Saber Rebai albums'),
+    ('Indie & alternative', 'Tunisian alternative music albums'),
+    ('Malouf & heritage', 'Tunisian malouf albums'),
+    ('Dance & electronic', 'Tunisian electronic music albums'),
+  ];
+
+  List<(String, String)> get albumSuggestions {
+    final day =
+        DateTime.now().toUtc().millisecondsSinceEpoch ~/
+        Duration.millisecondsPerDay;
+    final rotated = List<(String, String)>.of(albumThemes);
+    return [
+      ...rotated.skip(day % rotated.length),
+      ...rotated.take(day % rotated.length),
+    ];
+  }
 
   /// Words to strip from titles (noise words)
   static final RegExp _noisePattern = RegExp(
@@ -67,7 +98,9 @@ class RecommendationService {
 
   /// Get recommendations. Returns cached results if fresh enough,
   /// otherwise fetches new ones transparently.
-  Future<List<VideoResult>> getRecommendations({bool forceRefresh = false}) async {
+  Future<List<VideoResult>> getRecommendations({
+    bool forceRefresh = false,
+  }) async {
     // Check cache first
     if (!forceRefresh) {
       final cached = await _getCachedRecommendations();
@@ -77,8 +110,9 @@ class RecommendationService {
     // Generate fresh recommendations
     final recommendations = await _generateRecommendations();
 
-    // Cache results
-    await _cacheRecommendations(recommendations);
+    // Preserve last useful picks when a refresh fails; retry later.
+    if (recommendations.isNotEmpty)
+      await _cacheRecommendations(recommendations);
 
     return recommendations;
   }
@@ -88,6 +122,7 @@ class RecommendationService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_cacheKey);
     await prefs.remove(_cacheTimeKey);
+    await prefs.remove(_cacheVersionKey);
   }
 
   /* ------------------------------------------------------------------ */
@@ -125,7 +160,7 @@ class RecommendationService {
     }
 
     // Shuffle and limit to 15 recommendations
-    allResults.shuffle(Random());
+    // Keep a stable order within a day so opening the app feels familiar.
     return allResults.take(15).toList();
   }
 
@@ -136,9 +171,8 @@ class RecommendationService {
     final queries = <String>[];
 
     // Source 1: Downloaded tracks (strongest signal)
-    final trackBox = Hive.isBoxOpen('tracks')
-        ? Hive.box<Track>('tracks')
-        : null;
+    final trackBox =
+        Hive.isBoxOpen('tracks') ? Hive.box<Track>('tracks') : null;
 
     if (trackBox != null) {
       for (final track in trackBox.values) {
@@ -167,42 +201,39 @@ class RecommendationService {
     }
 
     // Build queries from top artists
-    final sortedArtists = artists.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedArtists =
+        artists.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     for (final entry in sortedArtists.take(2)) {
       queries.add('${entry.key} songs');
     }
 
     // Build queries from top keywords
-    final sortedKeywords = keywords.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
+    final sortedKeywords =
+        keywords.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     for (final entry in sortedKeywords.take(2)) {
       queries.add('${entry.key} music');
     }
 
     // If we have downloaded tracks, add a "similar to" query
     if (trackBox != null && trackBox.isNotEmpty) {
-      final randomTrack = trackBox.values.elementAt(
-        Random().nextInt(trackBox.length),
-      );
+      final randomTrack = trackBox.values.first;
       final cleanTitle = _cleanTitle(randomTrack.title);
       if (cleanTitle.isNotEmpty) {
         queries.add('songs like $cleanTitle');
       }
     }
 
-    // Fallback: if no data, suggest trending
-    if (queries.isEmpty) {
-      queries.addAll([
-        'trending music 2026',
-        'top hits this week',
-        'popular songs new',
-      ]);
-    }
-
-    // Shuffle to vary results each time
-    queries.shuffle(Random());
-    return queries;
+    // A Tunisian starting point always remains visible, while listening and
+    // searches contribute a changing personal slot. Rotate discovery daily.
+    final day =
+        DateTime.now().toUtc().millisecondsSinceEpoch ~/
+        Duration.millisecondsPerDay;
+    final local = [
+      _tunisianDiscovery[day % _tunisianDiscovery.length],
+      _tunisianDiscovery[(day + 2) % _tunisianDiscovery.length],
+    ];
+    final personal = queries.where((query) => !local.contains(query)).toList();
+    return [local.first, if (personal.isNotEmpty) personal.first, local.last];
   }
 
   /// Parse a title to extract artist names and meaningful keywords.
@@ -222,11 +253,12 @@ class RecommendationService {
     }
 
     // Extract meaningful keywords
-    final cleaned = title
-        .replaceAll(_noisePattern, '')
-        .replaceAll(_specialChars, ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+    final cleaned =
+        title
+            .replaceAll(_noisePattern, '')
+            .replaceAll(_specialChars, ' ')
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
 
     for (final word in cleaned.split(' ')) {
       if (word.length > 2 && !_isStopWord(word)) {
@@ -255,15 +287,79 @@ class RecommendationService {
 
   bool _isStopWord(String word) {
     const stopWords = {
-      'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been',
-      'being', 'have', 'has', 'had', 'do', 'does', 'did', 'will',
-      'would', 'could', 'should', 'may', 'might', 'can', 'shall',
-      'of', 'in', 'to', 'for', 'on', 'at', 'by', 'from', 'up',
-      'out', 'if', 'or', 'and', 'but', 'not', 'no', 'so', 'too',
-      'very', 'just', 'about', 'into', 'over', 'after', 'with',
-      'its', 'it', 'my', 'me', 'you', 'your', 'we', 'our', 'us',
-      'he', 'she', 'his', 'her', 'they', 'them', 'their', 'this',
-      'that', 'these', 'those', 'all', 'each', 'every', 'both',
+      'the',
+      'a',
+      'an',
+      'is',
+      'are',
+      'was',
+      'were',
+      'be',
+      'been',
+      'being',
+      'have',
+      'has',
+      'had',
+      'do',
+      'does',
+      'did',
+      'will',
+      'would',
+      'could',
+      'should',
+      'may',
+      'might',
+      'can',
+      'shall',
+      'of',
+      'in',
+      'to',
+      'for',
+      'on',
+      'at',
+      'by',
+      'from',
+      'up',
+      'out',
+      'if',
+      'or',
+      'and',
+      'but',
+      'not',
+      'no',
+      'so',
+      'too',
+      'very',
+      'just',
+      'about',
+      'into',
+      'over',
+      'after',
+      'with',
+      'its',
+      'it',
+      'my',
+      'me',
+      'you',
+      'your',
+      'we',
+      'our',
+      'us',
+      'he',
+      'she',
+      'his',
+      'her',
+      'they',
+      'them',
+      'their',
+      'this',
+      'that',
+      'these',
+      'those',
+      'all',
+      'each',
+      'every',
+      'both',
     };
     return stopWords.contains(word.toLowerCase());
   }
@@ -276,7 +372,9 @@ class RecommendationService {
     try {
       final prefs = await SharedPreferences.getInstance();
       final cacheTimeStr = prefs.getString(_cacheTimeKey);
-      if (cacheTimeStr == null) return null;
+      if (cacheTimeStr == null ||
+          prefs.getInt(_cacheVersionKey) != _cacheVersion)
+        return null;
 
       final cacheTime = DateTime.parse(cacheTimeStr);
       if (DateTime.now().difference(cacheTime) > _cacheTTL) return null;
@@ -297,6 +395,7 @@ class RecommendationService {
       final json = jsonEncode(results.map((r) => r.toJson()).toList());
       await prefs.setString(_cacheKey, json);
       await prefs.setString(_cacheTimeKey, DateTime.now().toIso8601String());
+      await prefs.setInt(_cacheVersionKey, _cacheVersion);
     } catch (_) {
       // Caching failure is non-critical
     }
